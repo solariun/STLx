@@ -48,6 +48,14 @@ struct Settings {
     bool layers, objects;  // slicer preview; object / group boxes
     bool objectColors;     // with objects: each object in its own colour
     bool layerMap;         // while slicing: the layer from above in a box at the top of the view
+    // Supports (stlx::generateSupports): shown with the model, saved with it on request.
+    bool supports;
+    int supportType;       // stlx::SupportType: 0 normal, 1 tree, 2 resin
+    double supAngle, supSpacing, supDiameter, supTip, supTipLength, supGap, supElevation, raftThickness;
+    bool raft, plateOnly, braces, islands;
+    // Loads a type's preset values into the support settings.
+    void supportPreset(int type);
+    stlx::SupportOptions supportOptions() const;
     bool ao, outline, edges, wire, grid, shadow, bounds, axes, gizmo, cull, clip, clipFlip, ortho, autoRotate, stats;
     bool showBrowser, showPanel;
 };
@@ -86,6 +94,12 @@ public:
     // The slicer preview's current layer (valid while settings().layers).
     const stlx::LayerInfo& layer() const { return layer_; }
     stlx::LayerGauge& gauge() { return gauge_; }
+    // The model with its supports (while shown), and the last result.
+    const stlx::Mesh* supported() const { return supportsShown() ? supported_.get() : 0; }
+    const stlx::SupportResult& supportInfo() const { return supInfo_; }
+    bool supportsBusy() const { return supTask_ != nullptr; }
+    // Waits for the supports being made and shows them (tests, scripts).
+    void waitForSupports();
     stlx::LayerMap& layerMap() { return map_; }
     // Writes the model as shown into the file it came from (its format
     // kept); "file.saveorient" asks first, then calls this.
@@ -96,6 +110,7 @@ public:
 
 private:
     struct Job;
+    struct SupportTask;
     void buildActions();
     void buildLayout();
     void buildSettingsForm();
@@ -155,6 +170,21 @@ private:
     stlx::LayerInfo layer_;  // the slicer preview's layer (when on)
 
     std::unique_ptr<Job> job_;
+    // Supports: worked out in the background whenever the model or the
+    // options change; the view shows the model lifted onto them.
+    std::unique_ptr<SupportTask> supTask_;
+    std::unique_ptr<stlx::Mesh> supported_;  // model + supports (withSupports)
+    stlx::SupportResult supInfo_;            // counts (its mesh emptied)
+    stlx::SupportOptions supFor_;            // what supported_ was made with
+    const stlx::Mesh* supMesh_ = nullptr;    // ... and from which mesh and revision
+    std::uint64_t supRev_ = 0;
+    int lastSupportType_ = 0;
+    bool lastSupportsOn_ = false;  // the info panel follows the switch
+    void updateSupports();
+    bool supportsShown() const;
+    void saveWithSupports();
+    // The mesh in the view: the model, or the model on its supports.
+    const stlx::Mesh* shown() const;
     std::string pending_;
     std::vector<std::string> materialNames_, themeNames_;
 };

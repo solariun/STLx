@@ -462,6 +462,57 @@ static void testViewer(const std::string& dir) {
         // The same picture again (the status bar's render time may differ).
         CHECK(screen.text().substr(0, screen.text().rfind('\n')) == plain.substr(0, plain.rfind('\n')));
     }
+    // Supports: U shows the model on them, Y the next type, layers include them.
+    {
+        stlx::Mesh tm = stlx::makeBox(stlx::Vec3(10, 10, 10));
+        tm.translate(stlx::Vec3(0, 0, 5));
+        stlx::Mesh slab = stlx::makeBox(stlx::Vec3(30, 10, 2));
+        slab.translate(stlx::Vec3(0, 0, 11));
+        tm.append(slab);
+        tm.name = "tee";
+        v.show(tm, "tee");
+        v.tick();
+        CHECK(!v.supported() && v.view().mesh() == v.mesh());
+        screen.key(gfx::terminal::KeyEscape);
+        screen.type("U");
+        v.waitForSupports();
+        screen.frame();
+        CHECK(v.supported() && v.view().mesh() == v.supported());
+        CHECK(v.supportInfo().points > 10 && v.view().options.highlightGroup == 1);
+        CHECK(screen.contains("Supports") && screen.contains("normal:"));
+        // Resin: lifted, a raft.
+        v.settings().supportType = 2;
+        v.waitForSupports();
+        screen.frame();
+        CHECK(v.supported() && v.supportInfo().lift.z > 5 && v.settings().raft);
+        CHECK(screen.contains("Lifted"));
+        float liftedTop = v.supported()->bounds().max.z;
+        CHECK(liftedTop > v.mesh()->bounds().max.z + 5);
+        // Layers count the supports and raft.
+        v.trigger("slice.toggle");
+        v.tick();
+        CHECK(v.layer().count >= static_cast<int>(liftedTop / 0.2f) - 1);
+        v.trigger("slice.toggle");
+        // An option change makes them again.
+        double e0 = v.settings().supElevation;
+        v.settings().supElevation = e0 + 3;
+        v.waitForSupports();
+        CHECK(std::fabs(v.supportInfo().lift.z - (v.settings().raftThickness + e0 + 3)) < 1e-3);
+        screen.type("Y");  // next type: normal
+        v.waitForSupports();
+        CHECK(v.settings().supportType == 0 && v.supportInfo().lift.z < 1e-4);
+        screen.type("U");
+        v.tick();
+        CHECK(!v.supported() && v.view().mesh() == v.mesh() && v.view().options.highlightGroup == -1);
+        // Save with supports without them: a notice, no dialog.
+        v.trigger("file.savesupports");
+        screen.frame();
+        CHECK(screen.contains("turn the supports on"));
+        stlx::Mesh as;
+        stlx::makePrimitive("assembly", as);
+        v.show(as, "assembly");
+        v.tick();
+    }
     // A missing file: a notice, the model stays.
     v.open(dir + "/nope.stl");
     v.waitIdle();

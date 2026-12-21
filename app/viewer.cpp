@@ -66,7 +66,44 @@ Settings::Settings()
       exposure(1), crease(40), feature(30), overhang(45), clipPos(0.5), aoStrength(0.6), fov(35), rotateSpeed(25), wireOpacity(0.55), layerHeight(0.2), layerPos(100), layer(0),
       supersample(2), layers(false), objects(false), objectColors(true), layerMap(true), ao(true), outline(true), edges(false), wire(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
       cull(false), clip(false), clipFlip(false), ortho(false), autoRotate(false), stats(false), showBrowser(true),
-      showPanel(true) {}
+      showPanel(true) {
+    supports = false;
+    supportPreset(0);
+}
+
+void Settings::supportPreset(int type) {
+    stlx::SupportOptions o = stlx::SupportOptions::preset(static_cast<stlx::SupportType>(std::max(0, std::min(2, type))));
+    supportType = static_cast<int>(o.type);
+    supAngle = o.overhangDegrees;
+    supSpacing = o.spacing;
+    supDiameter = o.diameter;
+    supTip = o.tipDiameter;
+    supTipLength = o.tipLength;
+    supGap = o.gap;
+    supElevation = o.elevation;
+    raft = o.raft;
+    raftThickness = o.raftThickness;
+    plateOnly = o.buildPlateOnly;
+    braces = o.braces;
+    islands = o.islands;
+}
+
+stlx::SupportOptions Settings::supportOptions() const {
+    stlx::SupportOptions o = stlx::SupportOptions::preset(static_cast<stlx::SupportType>(std::max(0, std::min(2, supportType))));
+    o.overhangDegrees = static_cast<float>(supAngle);
+    o.spacing = static_cast<float>(supSpacing);
+    o.diameter = static_cast<float>(supDiameter);
+    o.tipDiameter = static_cast<float>(supTip);
+    o.tipLength = static_cast<float>(supTipLength);
+    o.gap = static_cast<float>(supGap);
+    o.elevation = static_cast<float>(supElevation);
+    o.raft = raft;
+    o.raftThickness = static_cast<float>(raftThickness);
+    o.buildPlateOnly = plateOnly;
+    o.braces = braces;
+    o.islands = islands;
+    return o;
+}
 
 struct Viewer::Job {
     Job() : done(false), ms(0), reframe(true), newFile(false), orient(false), orientIndex(0) {}
@@ -86,6 +123,30 @@ struct Viewer::Job {
     int orientIndex;
     std::unique_ptr<stlx::Mesh> base;
 };
+
+struct Viewer::SupportTask {
+    SupportTask() : done(false), rev(0), from(0) {}
+    std::thread thread;
+    std::atomic<bool> done;
+    stlx::SupportOptions options;
+    std::unique_ptr<stlx::Mesh> input, output;
+    stlx::SupportResult result;
+    std::uint64_t rev;
+    const stlx::Mesh* from;
+    std::string error;
+};
+
+namespace {
+
+bool sameSupport(const stlx::SupportOptions& a, const stlx::SupportOptions& b) {
+    return a.type == b.type && a.overhangDegrees == b.overhangDegrees && a.spacing == b.spacing && a.diameter == b.diameter &&
+           a.tipDiameter == b.tipDiameter && a.tipLength == b.tipLength && a.gap == b.gap && a.elevation == b.elevation &&
+           a.raft == b.raft && a.raftThickness == b.raftThickness && a.raftMargin == b.raftMargin &&
+           a.baseDiameter == b.baseDiameter && a.buildPlateOnly == b.buildPlateOnly && a.islands == b.islands &&
+           a.braces == b.braces && a.sides == b.sides && a.maxPoints == b.maxPoints;
+}
+
+}  // namespace
 
 Viewer::Viewer(const Settings& settings)
     : s_(settings), app_(gfx::theme("blue")), browserPanel_(" Models "), infoPanel_(" Model "), settingsPanel_(" Settings "),
@@ -134,6 +195,7 @@ Viewer::Viewer(const Settings& settings)
             highlight_ = hit.triangle;
         }
     };
+    lastSupportType_ = s_.supportType;  // a type from the command line keeps the options given with it
     gauge_.visible = false;
     gauge_.tooltip = "drag or wheel: layer, Shift+wheel: ten";
     gauge_.onChange = [this](int layer) { setLayer(layer); };
@@ -181,6 +243,92 @@ Viewer::Viewer(const Settings& settings)
 
 Viewer::~Viewer() {
     if (job_ && job_->thread.joinable()) job_->thread.join();
+    if (supTask_ && supTask_->thread.joinable()) supTask_->thread.join();
+}
+
+// --------------------------------------------------------------- supports --
+
+bool Viewer::supportsShown() const {
+    return s_.supports && supported_ && mesh_ && supMesh_ == mesh_.get() && supRev_ == mesh_->revision();
+}
+
+const stlx::Mesh* Viewer::shown() const { return supportsShown() ? supported_.get() : mesh_.get(); }
+
+void Viewer::updateSupports() {
+    // A finished task: keep it if it is still for this model.
+    if (supTask_ && supTask_->done.load()) {
+        if (supTask_->thread.joinable()) supTask_->thread.join();
+        std::unique_ptr<SupportTask> t(supTask_.release());
+        if (!t->error.empty()) {
+            app_.notify("supports: " + t->error, 6, Tone::Bad);
+        } else if (mesh_ && t->from == mesh_.get() && t->rev == mesh_->revision()) {
+            supported_.reset(t->output.release());
+            supInfo_ = t->result;
+            supFor_ = t->options;
+            supMesh_ = t->from;
+            supRev_ = t->rev;
+            updateInfo();
+        }
+    }
+    // A new type loads its preset (before anything is made with it).
+    if (s_.supportType != lastSupportType_) {
+        bool on = s_.supports;
+        s_.supportPreset(s_.supportType);
+        s_.supports = on;
+        lastSupportType_ = s_.supportType;
+    }
+    if (!s_.supports || !mesh_ || mesh_->empty() || supTask_ || busy()) return;
+    stlx::SupportOptions want = s_.supportOptions();
+    bool fresh = supported_ && supMesh_ == mesh_.get() && supRev_ == mesh_->revision() && sameSupport(supFor_, want);
+    if (fresh) return;
+    supTask_.reset(new SupportTask);
+    SupportTask* t = supTask_.get();
+    t->options = want;
+    t->input.reset(new stlx::Mesh(*mesh_));
+    t->from = mesh_.get();
+    t->rev = mesh_->revision();
+    t->thread = std::thread([t]() {
+        try {
+            t->result = stlx::generateSupports(*t->input, t->options);
+            t->output.reset(new stlx::Mesh(stlx::withSupports(*t->input, t->result)));
+            t->result.supports.clear();  // the output holds it
+        } catch (const std::exception& e) {
+            t->error = e.what();
+        } catch (...) {
+            t->error = "out of memory";
+        }
+        t->input.reset();
+        t->done = true;
+    });
+}
+
+void Viewer::waitForSupports() {
+    for (int i = 0; i < 2; ++i) {
+        updateSupports();
+        if (supTask_ && supTask_->thread.joinable()) supTask_->thread.join();
+        updateSupports();
+    }
+    sync();
+}
+
+void Viewer::saveWithSupports() {
+    if (!mesh_) return;
+    if (!supportsShown()) {
+        app_.notify(s_.supports ? "the supports are still being made" : "turn the supports on first (U)", 4, Tone::Warn);
+        return;
+    }
+    bool ascii = fileInfo_.format == stlx::StlFormat::Ascii;
+    std::string def = baseName() + "-" + stlx::supportTypeName(supFor_.type) + "-supports" + (ascii ? ".ascii.stl" : ".stl");
+    app_.ask("Save with supports", "file (.stl binary; end in .ascii.stl for text, which keeps model and supports as solids)", def,
+             [this](const std::string& p) {
+                 if (!supportsShown()) return;
+                 bool txt = p.size() > 10 && p.compare(p.size() - 10, 10, ".ascii.stl") == 0;
+                 std::string err;
+                 if (stlx::saveStl(p, *supported_, txt ? stlx::StlFormat::Ascii : stlx::StlFormat::Binary, err))
+                     app_.notify("saved the model with " + count(supInfo_.points) + " supports to " + p, 6, Tone::Good);
+                 else
+                     app_.notify(err, 8, Tone::Bad);
+             });
 }
 
 // ---------------------------------------------------------------- actions --
@@ -330,6 +478,18 @@ void Viewer::buildActions() {
     a.add("tools.up", "Up axis", [this]() { applyUpAxis((s_.up + 1) % 3); })
         .key('y').label([this]() { return std::string("Up axis: ") + kUpLabels[s_.up]; }).group("Tools");
     a.add("tools.bed", "Place on the bed", [this]() { placeOnBed(); }).key('p').group("Tools");
+    a.add("tools.supports", "Supports", [this]() { s_.supports = !s_.supports; })
+        .key('U')
+        .checked([this]() { return s_.supports; })
+        .group("Tools");
+    a.add("tools.supporttype", "Support type: next (normal, tree, resin)", [this]() {
+         s_.supportType = (s_.supportType + 1) % 3;
+         s_.supports = true;
+         app_.notify(std::string("supports: ") + stlx::supportTypeName(static_cast<stlx::SupportType>(s_.supportType)), 3);
+     })
+        .key('Y')
+        .group("Tools");
+    a.add("file.savesupports", "Save with supports…", [this]() { saveWithSupports(); }).key('E').group("File");
     a.add("tools.orient", "Best print orientation", [this]() { bestOrientation(); })
         .key('P')
         .label([this]() {
@@ -354,7 +514,7 @@ void Viewer::buildActions() {
 
     menu_.bar = true;
     menu_.menu("File", {"file.open", "file.browser", "-", "file.next", "file.prev", "file.reload", "file.up", "-", "file.png",
-                        "file.screen", "file.save", "file.saveorient", "-", "file.quit"});
+                        "file.screen", "file.save", "file.saveorient", "file.savesupports", "-", "file.quit"});
     menu_.menu("View", {"view.front", "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.iso",
                         "view.isoback", "-", "view.fit", "view.reset", "view.zoomin", "view.zoomout", "view.ortho",
                         "view.rotate", "-", "view.panel", "view.zen", "view.stats"});
@@ -370,7 +530,8 @@ void Viewer::buildActions() {
                          "theme.next"});
     menu_.menu("Tools", {"tools.measure", "tools.clear", "-", "tools.cut", "tools.cutaxis", "tools.cutback", "tools.cutfwd",
                          "tools.cutflip", "-", "tools.up", "tools.bed", "tools.repair", "tools.overhang", "-",
-                         "tools.orient", "tools.orientundo", "file.saveorient"});
+                         "tools.orient", "tools.orientundo", "file.saveorient", "-", "tools.supports", "tools.supporttype",
+                         "file.savesupports"});
     menu_.menu("Help", {"help.keys", "help.about"});
     menu_.action("view.fit", "Fit");
     menu_.action("render.next", "Mode");
@@ -381,6 +542,7 @@ void Viewer::buildActions() {
     menu_.action("material.next", "Material");
     menu_.action("view.rotate", "Spin");
     menu_.action("tools.orient", "Orient");
+    menu_.action("tools.supports", "Supports");
     menu_.action("tools.measure", "Measure");
     menu_.action("file.png", "PNG");
 }
@@ -428,6 +590,28 @@ void Viewer::buildSettingsForm() {
     form_.check("Layer map", &s_.layerMap);
     form_.slider("Layer %", 0.0, 100.0, &s_.layerPos, 0.5);
     form_.slider("Layer height", 0.04, 1.0, &s_.layerHeight, 0.02);
+    form_.section("Supports", false);
+    form_.check("Show supports", &s_.supports);
+    {
+        std::vector<std::string> types;
+        types.push_back("Normal");
+        types.push_back("Tree");
+        types.push_back("Resin");
+        form_.choice("Type", types, &s_.supportType);
+    }
+    form_.slider("Overhang angle", 20.0, 80.0, &s_.supAngle, 1);
+    form_.slider("Spacing", 0.5, 10.0, &s_.supSpacing, 0.1);
+    form_.slider("Diameter", 0.2, 5.0, &s_.supDiameter, 0.1);
+    form_.slider("Tip diameter", 0.1, 2.0, &s_.supTip, 0.05);
+    form_.slider("Tip length", 0.0, 5.0, &s_.supTipLength, 0.1);
+    form_.slider("Gap (top Z)", 0.0, 1.0, &s_.supGap, 0.05);
+    form_.slider("Elevation", 0.0, 20.0, &s_.supElevation, 0.5);
+    form_.check("Raft", &s_.raft);
+    form_.slider("Raft thickness", 0.2, 5.0, &s_.raftThickness, 0.1);
+    form_.check("Plate only", &s_.plateOnly);
+    form_.check("Braces", &s_.braces);
+    form_.check("Islands", &s_.islands);
+    form_.button("Save with supports", [this]() { saveWithSupports(); });
     form_.section("Cut", false);
     form_.check("Cut view", &s_.clip);
     form_.choice("Axis", list(kAxisLabels), &s_.clipAxis);
@@ -685,7 +869,7 @@ void Viewer::setLayer(int index) {
     if (!mesh_ || mesh_->empty()) return;
     s_.layers = true;
     float h = static_cast<float>(s_.layerHeight > 0 ? s_.layerHeight : 0.2);
-    stlx::LayerInfo li = stlx::layerAt(mesh_->bounds(), h, index);
+    stlx::LayerInfo li = stlx::layerAt(shown()->bounds(), h, index);
     s_.layerPos = li.index * 100.0 / li.count;
     s_.layer = 0;
 }
@@ -919,12 +1103,24 @@ void Viewer::sync() {
     o.showWireframe = s_.wire;
     o.showObjects = s_.objects;
     o.colorObjects = s_.objectColors;
+    // Supports: the view shows the model on them when they are ready.
+    updateSupports();
+    if (s_.supports != lastSupportsOn_) {
+        lastSupportsOn_ = s_.supports;
+        updateInfo();
+    }
+    {
+        const stlx::Mesh* want = shown();
+        if (view_.mesh() != want) view_.setMesh(want, false);
+        o.highlightGroup = supportsShown() && supported_->hasGroups() ? static_cast<int>(supported_->groupNames.size() - 1) : -1;
+    }
     o.layerPreview = false;
     gauge_.visible = false;
     map_.visible = false;
     if (s_.layers && mesh_ && !mesh_->empty()) {
+        const stlx::Mesh* lm = shown();  // layers of what will be printed, supports too
         float h = static_cast<float>(s_.layerHeight > 0 ? s_.layerHeight : 0.2);
-        stlx::Box3 b = mesh_->bounds();
+        stlx::Box3 b = lm->bounds();
         int n = stlx::layerAt(b, h, 0).count;
         if (s_.layer > 0) {  // a layer asked for by number (command line)
             s_.layerPos = std::min(100.0, s_.layer * 100.0 / n);
@@ -936,10 +1132,10 @@ void Viewer::sync() {
         gauge_.color = stlx::toRgb(o.layerColor);
         gauge_.setRange(layer_.count, b.min.z, h, b.max.z);
         gauge_.setValue(layer_.index);
-        if (profileMesh_ != mesh_.get() || profileRev_ != mesh_->revision() || profileH_ != h) {
-            gauge_.profile = stlx::layerAreas(*mesh_, h);
-            profileMesh_ = mesh_.get();
-            profileRev_ = mesh_->revision();
+        if (profileMesh_ != lm || profileRev_ != lm->revision() || profileH_ != h) {
+            gauge_.profile = stlx::layerAreas(*lm, h);
+            profileMesh_ = lm;
+            profileRev_ = lm->revision();
             profileH_ = h;
         }
         // The layer from above, in a box at the top right of the view.
@@ -947,7 +1143,7 @@ void Viewer::sync() {
         // width if it was not shown yet (it is from this frame on).
         gfx::Rect vb = view_.bounds;
         if (gauge_.bounds.width <= 0) vb.width = std::max(0, vb.width - 16);
-        map_.show(mesh_.get(), layer_.top, h);
+        map_.show(lm, layer_.top, h);
         map_.pixelMode = view_.pixelMode;
         map_.style.fill = o.layerColor;
         map_.title = " layer " + std::to_string(static_cast<long long>(layer_.index)) + " · z " + fmt("%.2f ", layer_.top);
@@ -1000,6 +1196,17 @@ void Viewer::updateInfo() {
     info_.add("Size", fmtVec(s.size));
     info_.add("Volume", fmt("%.2f", std::fabs(s.volume)));
     info_.add("Area", fmt("%.2f", s.surfaceArea));
+    if (s_.supports) {
+        if (supportsShown()) {
+            std::string v = std::string(stlx::supportTypeName(supFor_.type)) + ": " + count(supInfo_.points) + " points, " +
+                            count(supInfo_.pillars) + (supFor_.type == stlx::SupportType::Tree ? " trunks" : " pillars") +
+                            fmt(", %.0f mm3", supInfo_.volume);
+            info_.add("Supports", v);
+            if (supInfo_.lift.z > 0) info_.add("Lifted", fmt("%.2f", supInfo_.lift.z) + (supFor_.raft ? " (raft)" : ""));
+        } else {
+            info_.add("Supports", "working…");
+        }
+    }
     info_.add("Objects", count(s.objects) + (s.smallObjects ? " (" + count(s.smallObjects) + " tiny)" : std::string()));
     if (mesh_->hasGroups()) {
         std::string names;

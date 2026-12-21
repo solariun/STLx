@@ -25,6 +25,7 @@ checks, repairs and renders meshes into a plain RGB framebuffer. **libstlx-gfx**
 | ![hidden line](docs/img/king-hidden.png) Hidden-line mode in braille | ![gear with edges](docs/img/gear-overhang.png) Built-in gear, steel material, feature edges |
 | ![best print orientation](docs/img/orient.png) Best print orientation (`P`): overhangs and the support footprint in red | ![wireframe overlay](docs/img/torus-wire.png) Wireframe overlay (`w`) on the shaded view |
 | ![slicer preview](docs/img/layers.png) Slicer preview (`L`): layer 140 of 250, the layer gauge on the right, the layer from above at the top | ![objects and groups](docs/img/objects.png) Objects (`X`): one colour and box per object, dashed white box per group |
+| ![resin supports](docs/img/supports-resin.png) Resin supports (`U`): lifted 6 mm, a raft, braced pillars | ![tree supports](docs/img/supports-tree.png) Tree supports: branches joining into trunks |
 | ![menus](docs/img/menu.png) The Colour menu | |
 | ![help](docs/img/help.png) Help, listing every key | |
 
@@ -81,11 +82,11 @@ the sliders in the settings.
 
 | | |
 |---|---|
-| **File** | Ctrl+O open · F2 browser · n / N next / previous file · F5 reload · s PNG of the view (1920 × 1080) · S PNG of the screen · Ctrl+S save STL · W save position to file · q quit |
+| **File** | Ctrl+O open · F2 browser · n / N next / previous file · F5 reload · s PNG of the view (1920 × 1080) · S PNG of the screen · Ctrl+S save STL · W save position to file · E save with supports · q quit |
 | **View** | 1–8 front, back, left, right, top, bottom, iso, iso back · f fit · r reset · v orthographic · a turntable · + / − zoom · arrows orbit · Shift+arrows pan · [ ] roll · F3 side panel · F11 model only · \` statistics |
 | **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · w wireframe overlay · X objects (colours and boxes) · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
 | **Colour** | c / C colour mode · k / K material · j colormap · t theme |
-| **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour · P best print orientation (again: next choice) |
+| **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour · P best print orientation (again: next choice) · U supports · Y next support type |
 | **Slice** | L slicer preview · PgUp / } next layer · PgDn / { previous · ) / ( ten layers · Home first · End last · V layer map · on the gauge: click / drag, wheel (Shift: ten), ▲ ▼ |
 
 **Render modes:** shaded, flat, shaded + wire, hidden line, wireframe, points, x-ray.
@@ -127,6 +128,44 @@ objects. A group is one `solid … endsolid` block of a multi-solid ASCII STL fi
 panel lists the object count and the group names, and a click reports the group of the triangle you clicked.
 Multi-solid ASCII files keep their groups when saved as ASCII (binary STL cannot hold groups). Try it with
 `stlview --generate assembly --objects`: six objects in two groups.
+
+### Supports
+
+Press `U` (Tools › Supports, or the **Supports** button) to see the supports a print would need. The model stands on
+them in the view, and the supports are drawn in light blue. They are rebuilt in the background whenever you change
+the model or an option. Choose the type in Settings › Supports (or press `Y` for the next type). Each type loads its
+own sensible values:
+
+| Type | For | What you get |
+|---|---|---|
+| Normal | FDM | straight pillars under every overhang, with a tapered tip that leaves a small gap under the model, a wide foot on the bed, and a small tip where a pillar has to stand on the model itself |
+| Tree | FDM | branches from the overhangs that join into thicker trunks at 45° or steeper: less material and fewer marks. A branch that would pass through the model becomes a straight pillar instead |
+| Resin | SLA / MSLA | thin pillars whose pointed tips touch the model, the model lifted off the plate, a raft under everything and zigzag braces between neighbouring pillars |
+
+Settings › Supports also has:
+
+- **Overhang angle:** how steeply a face must face down to need support.
+- **Spacing:** the distance between support points.
+- **Diameter**, **Tip diameter** and **Tip length**.
+- **Gap (top Z):** the space left under the model (0 lets resin tips touch).
+- **Elevation:** how far the model is lifted above the plate or raft. For resin, this is the distance from the base.
+- **Raft** and its **thickness**.
+- **Plate only:** no supports standing on the model.
+- **Braces.**
+- **Islands:** also support the lowest point of parts that start in mid-air, which a grid alone can miss.
+
+The info panel shows the type, how many points and pillars there are, the support volume and how far the model is
+lifted. The slicer preview (`L`) slices the model with its supports and raft, as they will print.
+
+Press `E` (File › Save with supports…) to save the model lifted onto its supports as a new STL file. The open file is
+not changed. A name ending in `.ascii.stl` writes text, keeping the model's solids and a `supports` solid apart.
+
+From the command line, use `--supports normal|tree|resin`, followed by any of `--support-angle`,
+`--support-spacing`, `--support-diameter`, `--support-tip`, `--support-tip-length`, `--support-gap`, `--elevation`,
+`--raft` / `--no-raft`, `--raft-thickness`, `--plate-only`, `--braces` / `--no-braces`. With `--save out.stl`, the
+saved file holds the model on its supports:
+
+    stlview part.stl --supports resin --elevation 8 --save part-resin.stl
 
 ### Best print orientation
 
@@ -170,7 +209,7 @@ stlview --generate torus --print --size 80x30 --color normals
 
 Options: `--print`, `--png FILE`, `--info`, `--save FILE` (with `--ascii`), `--size`, `--generate box|sphere|cylinder|cone|torus|gear|assembly`,
 `--up z|y|x`, `--repair`, `--bed`, `--orient`, `--mode`, `--color`, `--material`, `--colormap`, `--light`, `--pixels`,
-`--view`, `--theme`, `--ortho`, `--wire`, `--objects`, `--layers`, `--layer N`, `--layer-height H`, `--edges`, `--bounds`, `--axes`, `--no-grid`, `--no-shadow`, `--no-ao`,
+`--view`, `--theme`, `--ortho`, `--wire`, `--objects`, `--supports T` (and the support options above), `--layers`, `--layer N`, `--layer-height H`, `--edges`, `--bounds`, `--axes`, `--no-grid`, `--no-shadow`, `--no-ao`,
 `--no-outline`, `--256`, `--no-browser`, `--no-panel`. Run `stlview --help` for the details.
 
 ## Using the library
@@ -218,6 +257,7 @@ int main() {
 | `stlx/stl_io.h` | `loadStl`, `loadStlFromMemory`, `saveStl`, `encodeStl`: binary and ASCII, VisCAM / Materialise colours, safe on damaged files |
 | `stlx/analysis.h` | `analyze`, edges, shells (objects), overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ`, `layerAt`, `layerAreas`, `labelObjects` |
 | `stlx/orient.h` | `findPrintOrientations`, `orientForPrint`: the best ways to lay a model on a printer's bed |
+| `stlx/support.h` | `generateSupports` (normal, tree, resin; lift, raft, braces, islands), `withSupports`: supports as a mesh, ready to save with the model |
 | `stlx/primitives.h` | box, sphere, cylinder, cone, torus, gear |
 | `stlx/camera.h` | orbit camera: views, framing, perspective / orthographic, picking rays |
 | `stlx/render.h` | `Renderer` (multithreaded software rasterizer), `RenderOptions` (modes, materials, colormaps, layer preview, object boxes), `pick`, `project`, `renderLayer` (one layer from above) |

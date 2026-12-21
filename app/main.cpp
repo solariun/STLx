@@ -60,6 +60,13 @@ void usage() {
         "  --ortho              orthographic projection\n"
         "  --wire               wireframe over any --mode (the mesh edges)\n"
         "  --objects            every object in its own colour, boxed, and every group (dashed box)\n"
+        "  --supports T         supports: normal | tree | resin (the type's preset; the options below after it)\n"
+        "  --support-angle A    overhang angle from vertical   --support-spacing S   between points (mm)\n"
+        "  --support-diameter D pillar   --support-tip D   tip diameter   --support-tip-length L\n"
+        "  --support-gap G      top Z distance under the model (resin 0: tips touch)\n"
+        "  --elevation E        lift the model off the bed (resin)   --raft / --no-raft   --raft-thickness T\n"
+        "  --plate-only         no supports standing on the model   --braces / --no-braces (resin)\n"
+        "                       with --save, the file holds the model lifted onto its supports\n"
         "  --layers             slicer preview at the last layer; --layer N at layer N (1 = first)\n"
         "  --layer-height H     layer height for the preview (default 0.2)\n"
         "  --edges --bounds --axes --no-grid --no-shadow --no-ao --no-outline\n"
@@ -107,6 +114,27 @@ int main(int argc, char** argv) {
         else if (a == "--edges") st.edges = true;
         else if (a == "--wire") st.wire = true;
         else if (a == "--objects") st.objects = true;
+        else if (a == "--supports" && more) {
+            stlx::SupportType t;
+            if (!stlx::parseSupportType(argv[++i], t)) {
+                std::fprintf(stderr, "stlview: --supports normal|tree|resin\n");
+                return 2;
+            }
+            st.supports = true;
+            st.supportPreset(static_cast<int>(t));
+        } else if (a == "--support-angle" && more) st.supAngle = std::atof(argv[++i]);
+        else if (a == "--support-spacing" && more) st.supSpacing = std::atof(argv[++i]);
+        else if (a == "--support-diameter" && more) st.supDiameter = std::atof(argv[++i]);
+        else if (a == "--support-tip" && more) st.supTip = std::atof(argv[++i]);
+        else if (a == "--support-tip-length" && more) st.supTipLength = std::atof(argv[++i]);
+        else if (a == "--support-gap" && more) st.supGap = std::atof(argv[++i]);
+        else if (a == "--elevation" && more) st.supElevation = std::atof(argv[++i]);
+        else if (a == "--raft") st.raft = true;
+        else if (a == "--no-raft") st.raft = false;
+        else if (a == "--raft-thickness" && more) st.raftThickness = std::atof(argv[++i]);
+        else if (a == "--plate-only") st.plateOnly = true;
+        else if (a == "--braces") st.braces = true;
+        else if (a == "--no-braces") st.braces = false;
         else if (a == "--layers") st.layers = true;
         else if (a == "--layer" && more) {
             st.layers = true;
@@ -273,6 +301,17 @@ int main(int argc, char** argv) {
                             k ? "               " : "print choices  ", k + 1, choices[k].down.x, choices[k].down.y,
                             choices[k].down.z, choices[k].overhangShare * 100, choices[k].supportVolume, choices[k].contactArea,
                             choices[k].height, k ? "" : "  (applied)");
+        }
+        if (st.supports && !mesh.empty()) {
+            // The model lifted onto its supports: shown, and saved by --save.
+            stlx::SupportResult sr = stlx::generateSupports(mesh, st.supportOptions());
+            mesh = stlx::withSupports(mesh, sr);
+            if (mesh.hasGroups()) ro.highlightGroup = static_cast<int>(mesh.groupNames.size() - 1);
+            if (info)
+                std::printf("supports       %s: %zu points, %zu pillars (%zu on the model, %zu skipped), %zu branches, "
+                            "%zu braces, volume %.1f, lift %.2f, spacing %.2f\n",
+                            stlx::supportTypeName(static_cast<stlx::SupportType>(st.supportType)), sr.points, sr.pillars,
+                            sr.onModel, sr.skipped, sr.branches, sr.braces, sr.volume, sr.lift.z, sr.spacing);
         }
         if (!save.empty()) {
             if (!stlx::saveStl(save, mesh, ascii ? stlx::StlFormat::Ascii : stlx::StlFormat::Binary, error)) {

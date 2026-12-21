@@ -179,7 +179,7 @@ RenderOptions::RenderOptions()
       wireOpacity(0.55f), showGrid(true), showShadow(true),
       showBounds(false), showAxes(false), clip(false), clipAxis(0), clipPosition(0.5f), clipFlip(false),
       overhangAngle(45), layerPreview(false), layerHeight(0.2f), layerZ(0), layerColor(hexColor(0xFF8A1E)),
-      showObjects(false), colorObjects(true), groupColor(hexColor(0xF4F4F4)), maxObjectBoxes(256), background(hexColor(0x2A2F3A)), background2(hexColor(0x0E1014)), edgeColor(hexColor(0x101014)),
+      showObjects(false), colorObjects(true), groupColor(hexColor(0xF4F4F4)), maxObjectBoxes(256), highlightGroup(-1), highlightGroupColor(hexColor(0x6EC1FF)), background(hexColor(0x2A2F3A)), background2(hexColor(0x0E1014)), edgeColor(hexColor(0x101014)),
       gridColor(hexColor(0x6A7080)), highlightColor(hexColor(0xFFD000)), highlight(-1), threads(0) {
     findMaterial("clay", material);
 }
@@ -820,7 +820,7 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
             const RenderOptions& o = *op;
             Framebuffer& fb = *fp;
             const Impl& I = *ip;
-            Vec3 baseL = toLinear(o.material.base), backL = toLinear(o.material.back), layerL = toLinear(o.layerColor);
+            Vec3 baseL = toLinear(o.material.base), backL = toLinear(o.material.back), layerL = toLinear(o.layerColor), highlightL = toLinear(o.highlightGroupColor);
             Vec3 sky(0.95f, 0.97f, 1.0f), ground(0.45f, 0.40f, 0.36f);
             float cosOver = std::cos(radians(o.overhangAngle));
             float zSpan = std::max(I.box.max.z - I.box.min.z, 1e-6f);
@@ -852,6 +852,9 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
                     switch (o.colorMode) {
                         case ColorMode::Material:
                             if (shellOf && id < shellOf->size()) albedo = toLinear(shellColor((*shellOf)[id]));  // object colours
+                            if (o.highlightGroup >= 0 && m.hasGroups() &&
+                                m.groupOf[id] == static_cast<std::uint32_t>(o.highlightGroup))
+                                albedo = highlightL;
                             break;
                         case ColorMode::FileColors:
                             if (m.hasColors()) albedo = toLinear(m.colors[id]);

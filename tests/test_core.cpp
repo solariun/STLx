@@ -868,6 +868,117 @@ static void testGroupsAndLayers() {
     CHECK(f4.colors() != f5.colors());
 }
 
+// ---------------------------------------------------------------- supports --
+
+static Mesh tShape() {  // a 10 x 10 post 10 high under a 30 x 10 slab 2 thick
+    Mesh post = makeBox(Vec3(10, 10, 10));
+    post.translate(Vec3(0, 0, 5));
+    Mesh slab = makeBox(Vec3(30, 10, 2));
+    slab.translate(Vec3(0, 0, 11));
+    post.append(slab);
+    return post;
+}
+
+static void testSupports() {
+    SupportType t;
+    CHECK(parseSupportType("tree", t) && t == SupportType::Tree && parseSupportType("resin", t) && !parseSupportType("x", t));
+    CHECK(std::string(supportTypeName(SupportType::Resin)) == "resin");
+    // Normal: pillars under the slab's two wings, a gap under the model.
+    Mesh m = tShape();
+    SupportOptions o;
+    SupportResult r = generateSupports(m, o);
+    CHECK(r.points > 10 && r.pillars == r.points && r.onModel == 0 && r.branches == 0);
+    NEAR(r.lift.z, 0, 1e-5);
+    CHECK(!r.supports.empty() && r.volume > 0);
+    Box3 sb = r.supports.bounds();
+    NEAR(sb.min.z, 0, 1e-4);
+    CHECK(sb.max.z <= 10 - o.gap + 1e-3);  // under the slab, by the gap
+    CHECK(sb.min.x < -5 && sb.max.x > 5);  // both wings
+    MeshStats ss = analyze(r.supports);
+    CHECK(ss.boundaryEdges == 0);  // closed pieces
+    // No pillars under the post (nothing overhangs there).
+    bool underPost = false;
+    for (size_t v = 0; v < r.supports.vertexCount(); ++v) {
+        const Vec3& p = r.supports.vertices[v];
+        if (std::fabs(p.x) < 4 && std::fabs(p.y) < 4 && p.z > 1) underPost = true;
+    }
+    CHECK(!underPost);
+    // withSupports: model + a "supports" group, the model's position kept.
+    Mesh ws = withSupports(m, r);
+    CHECK(ws.hasGroups() && ws.groupNames.back() == "supports");
+    CHECK(ws.triangleCount() == m.triangleCount() + r.supports.triangleCount());
+    std::string txt = encodeStl(ws, StlFormat::Ascii);
+    Mesh back;
+    std::string err;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(txt.data()), txt.size(), back, err));
+    CHECK(back.hasGroups() && back.groupNames.back() == "supports");
+    // A steeper angle needs fewer points; a wider spacing too.
+    SupportOptions wide = o;
+    wide.spacing = 6;
+    CHECK(generateSupports(m, wide).points < r.points);
+    // Resin: lifted onto a raft, tips touching, braces between pillars.
+    SupportOptions ro = SupportOptions::preset(SupportType::Resin);
+    CHECK(ro.raft && ro.gap == 0 && ro.elevation > 0 && ro.braces);
+    Mesh blk = makeBox(Vec3(20, 20, 5));
+    blk.placeOnBed();
+    SupportResult rr = generateSupports(blk, ro);
+    NEAR(rr.lift.z, ro.raftThickness + ro.elevation, 1e-4);
+    CHECK(rr.points >= 64 && rr.braces > 0 && rr.contactArea > 0);
+    Mesh wr = withSupports(blk, rr);
+    NEAR(wr.bounds().min.z, 0, 1e-4);  // the raft on the bed
+    float modelBottom = 1e30f;
+    for (size_t i = 0; i < wr.triangleCount(); ++i)
+        if (wr.groupOf[i] == 0)
+            for (int k = 0; k < 3; ++k) modelBottom = std::min(modelBottom, wr.corner(i, k).z);
+    NEAR(modelBottom, ro.raftThickness + ro.elevation, 1e-3);
+    Box3 rb = rr.supports.bounds();
+    CHECK(rb.max.z <= modelBottom + 1e-3 && rb.min.x < -10 && rb.max.x > 10);  // tips reach the model, raft past it
+    // Plate only: a slab floating over a wide base gets nothing (its pillars would stand on the base).
+    Mesh fl = makeBox(Vec3(40, 40, 2));
+    fl.translate(Vec3(0, 0, 1));
+    Mesh top = makeBox(Vec3(10, 10, 1));
+    top.translate(Vec3(0, 0, 10.5f));
+    fl.append(top);
+    SupportOptions po;
+    SupportResult rp = generateSupports(fl, po);
+    CHECK(rp.points > 0 && rp.onModel == rp.pillars);
+    po.buildPlateOnly = true;
+    rp = generateSupports(fl, po);
+    CHECK(rp.points == 0 && rp.skipped > 0 && rp.supports.empty());
+    // Tree: branches join into fewer trunks (a wide slab on a thin post).
+    Mesh big = makeBox(Vec3(2, 2, 20));
+    big.translate(Vec3(0, 0, 10));
+    Mesh bigTop = makeBox(Vec3(30, 30, 2));
+    bigTop.translate(Vec3(0, 0, 21));
+    big.append(bigTop);
+    SupportResult rt = generateSupports(big, SupportOptions::preset(SupportType::Tree));
+    CHECK(rt.branches > 0 && rt.pillars < rt.points);
+    // The point cap: the spacing grows.
+    SupportOptions cap = o;
+    cap.spacing = 0.3f;
+    cap.maxPoints = 100;
+    SupportResult rc = generateSupports(big, cap);
+    CHECK(rc.points <= 100 && rc.spacing > 0.3f);
+    // Islands: a cone hanging tip down in the air under the slab's wing
+    // gets a point at its tip, which the grid alone misses.
+    Mesh cone = makeCone(6, 4, 32);
+    cone.rotate(Vec3(1, 0, 0), 180);
+    Box3 cb = cone.bounds();
+    cone.translate(Vec3(10.37f - (cb.min.x + cb.max.x) * 0.5f, 0.21f - (cb.min.y + cb.max.y) * 0.5f, 4 - cb.min.z));
+    cone.append(tShape());
+    SupportOptions io;
+    io.overhangDegrees = 5;  // only faces looking straight down: none here, the tip is an island
+    SupportResult ri = generateSupports(cone, io);
+    CHECK(ri.points >= 1);
+    io.islands = false;
+    CHECK(generateSupports(cone, io).points < ri.points);
+    // Nothing to do.
+    CHECK(generateSupports(Mesh(), o).supports.empty());
+    Mesh flatBox = makeBox(Vec3(5, 5, 5));
+    flatBox.placeOnBed();
+    CHECK(generateSupports(flatBox, o).points == 0);  // its bottom rests on the bed
+}
+
 // ------------------------------------------------------------ real models --
 
 static void testModels(const char* dir) {
@@ -918,6 +1029,7 @@ int main() {
     testRender();
     testOrient();
     testGroupsAndLayers();
+    testSupports();
     if (const char* dir = std::getenv("STLX_MODELS")) testModels(dir);
     std::printf("test-core: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

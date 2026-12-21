@@ -36,7 +36,7 @@ ifeq ($(wildcard $(GRAPHICX)/include/graphicx/ui.h),)
   $(error Graphicx not found at $(GRAPHICX): run "git submodule update --init --recursive" (or set GRAPHICX=path))
 endif
 
-CORE_SRCS := src/math.cpp src/mesh.cpp src/stl_io.cpp src/analysis.cpp src/orient.cpp src/primitives.cpp src/camera.cpp src/render.cpp
+CORE_SRCS := src/math.cpp src/mesh.cpp src/stl_io.cpp src/analysis.cpp src/orient.cpp src/support.cpp src/primitives.cpp src/camera.cpp src/render.cpp
 CORE_OBJS := $(CORE_SRCS:src/%.cpp=build/core/%.o)
 ADPT_SRCS := src/gfx/gfx.cpp
 ADPT_OBJS := $(ADPT_SRCS:src/gfx/%.cpp=build/adapter/%.o)

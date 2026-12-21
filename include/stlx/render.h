@@ -160,6 +160,11 @@ struct RenderOptions {
     bool colorObjects;      // with showObjects and the Material colour mode: each object painted in its colour (default true)
     Color groupColor;
     int maxObjectBoxes;     // default 256
+    // In the Material colour mode, the triangles of this group
+    // (Mesh::groupOf) in highlightGroupColor, e.g. the supports of a model
+    // (withSupports) — -1 = none.
+    int highlightGroup;
+    Color highlightGroupColor;
 
     Color background;       // top
     Color background2;      // bottom (a vertical gradient; = background for flat)

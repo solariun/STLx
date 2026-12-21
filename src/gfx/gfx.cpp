@@ -111,6 +111,7 @@ bool sameOptions(const RenderOptions& a, const RenderOptions& b) {
            a.layerPreview == b.layerPreview && a.layerHeight == b.layerHeight && a.layerZ == b.layerZ &&
            sameColor(a.layerColor, b.layerColor) && a.showObjects == b.showObjects && a.colorObjects == b.colorObjects &&
            sameColor(a.groupColor, b.groupColor) && a.maxObjectBoxes == b.maxObjectBoxes &&
+           a.highlightGroup == b.highlightGroup && sameColor(a.highlightGroupColor, b.highlightGroupColor) &&
            sameColor(a.background, b.background) && sameColor(a.background2, b.background2) &&
            sameColor(a.edgeColor, b.edgeColor) && sameColor(a.gridColor, b.gridColor) &&
            sameColor(a.highlightColor, b.highlightColor) && a.highlight == b.highlight && a.threads == b.threads;

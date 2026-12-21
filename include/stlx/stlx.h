@@ -13,10 +13,11 @@
 #include "math.h"
 #include "mesh.h"
 #include "orient.h"
+#include "support.h"
 #include "primitives.h"
 #include "render.h"
 #include "stl_io.h"
 
-#define STLX_VERSION "1.5.0"
+#define STLX_VERSION "1.6.0"
 
 #endif
