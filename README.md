@@ -5,7 +5,9 @@ A terminal 3D viewer for STL files, and the C++11 library behind it.
 **stlview** has a browser on the left that lists every STL file below a folder. Next to it is an interactive 3D
 view: drag with the mouse to orbit, pan and zoom. It offers seven render modes, a wireframe overlay for any of them, eight colour modes, fourteen
 materials, four light setups and five ways of drawing pixels in a terminal. A side panel shows the model's checks
-and settings: whether it is watertight, its volume and shells, overhangs, cut views, measurements and repair.
+and settings: whether it is watertight, its volume and shells, overhangs, cut views, measurements and repair. It can also
+find the best way to lay the model on a 3D printer's bed, show where support would go, and save that position into
+the file.
 Every function has a key and a menu item. Large models stay smooth: the five test models have 0.8 to 2.2 million
 triangles, and each frame takes 90 to 210 ms at full quality on 8 cores.
 
@@ -20,7 +22,8 @@ checks, repairs and renders meshes into a plain RGB framebuffer. **libstlx-gfx**
 | ![height colormap](docs/img/king-height.png) Height colour mode, turbo colormap, quadrant pixels | ![gold material](docs/img/warrior-gold.png) Gold material, dramatic lights |
 | ![normals in braille](docs/img/ring-normals.png) Normals colour mode, braille pixels | ![x-ray](docs/img/wraith-xray.png) X-ray mode |
 | ![hidden line](docs/img/king-hidden.png) Hidden-line mode in braille | ![gear with edges](docs/img/gear-overhang.png) Built-in gear, steel material, feature edges |
-| ![wireframe overlay](docs/img/torus-wire.png) Wireframe overlay (`w`) on the shaded view | ![menus](docs/img/menu.png) The Colour menu |
+| ![best print orientation](docs/img/orient.png) Best print orientation (`P`): overhangs and the support footprint in red | ![wireframe overlay](docs/img/torus-wire.png) Wireframe overlay (`w`) on the shaded view |
+| ![menus](docs/img/menu.png) The Colour menu | |
 | ![help](docs/img/help.png) Help, listing every key | |
 
 `stlview --print` writes the picture into the terminal as text, for scripts and SSH sessions:
@@ -76,16 +79,32 @@ the sliders in the settings.
 
 | | |
 |---|---|
-| **File** | Ctrl+O open · F2 browser · n / N next / previous file · F5 reload · s PNG of the view (1920 × 1080) · S PNG of the screen · Ctrl+S save STL · q quit |
+| **File** | Ctrl+O open · F2 browser · n / N next / previous file · F5 reload · s PNG of the view (1920 × 1080) · S PNG of the screen · Ctrl+S save STL · W save position to file · q quit |
 | **View** | 1–8 front, back, left, right, top, bottom, iso, iso back · f fit · r reset · v orthographic · a turntable · + / − zoom · arrows orbit · Shift+arrows pan · [ ] roll · F3 side panel · F11 model only · \` statistics |
 | **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · w wireframe overlay · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
 | **Colour** | c / C colour mode · k / K material · j colormap · t theme |
-| **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour |
+| **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour · P best print orientation (again: next choice) |
 
 **Render modes:** shaded, flat, shaded + wire, hidden line, wireframe, points, x-ray.
 **Colour modes:** material, file colours, normals, height, depth, slope, shells, overhang.
 **Wireframe overlay:** `w`, the Wire button or Settings › Scene draws every triangle edge over any render mode, with its own opacity slider.
 **Pixel modes:** quadrants (the default), half blocks, braille, dots, ASCII.
+
+### Best print orientation
+
+Press `P` (or Tools › Best print orientation, or the **Orient** button). stlview tries hundreds of ways to lay the
+model on the bed and turns it onto the one that needs the least support. It prefers poses where a real face rests on
+the bed, and lower ones when everything else is equal. Overhangs show in orange-red. The bed shows the support
+footprint in red, which is where support material would stand. The information panel gives the support share and
+the contact area.
+
+- `P` again shows the next choice (up to six, each at least 20° from the others).
+- Tools › Undo the orientation goes back to the file's position.
+- `W` (File › Save position to file) asks first, then writes the model as shown into the file it came from. The
+  file keeps its format (binary or ASCII).
+
+On the command line, `--orient` does the same before `--png`, `--print` or `--save`, and `--orient --info` lists
+the choices.
 
 Loading and repairs run in the background, so the interface keeps responding while a 100 MB file loads.
 
@@ -104,11 +123,15 @@ stlview model.stl --repair --bed --save fixed.stl
 ```
 
 ```bash
+stlview model.stl --orient --save model-for-print.stl
+```
+
+```bash
 stlview --generate torus --print --size 80x30 --color normals
 ```
 
 Options: `--print`, `--png FILE`, `--info`, `--save FILE` (with `--ascii`), `--size`, `--generate box|sphere|cylinder|cone|torus|gear`,
-`--up z|y|x`, `--repair`, `--bed`, `--mode`, `--color`, `--material`, `--colormap`, `--light`, `--pixels`,
+`--up z|y|x`, `--repair`, `--bed`, `--orient`, `--mode`, `--color`, `--material`, `--colormap`, `--light`, `--pixels`,
 `--view`, `--theme`, `--ortho`, `--wire`, `--edges`, `--bounds`, `--axes`, `--no-grid`, `--no-shadow`, `--no-ao`,
 `--no-outline`, `--256`, `--no-browser`, `--no-panel`. Run `stlview --help` for the details.
 
@@ -130,6 +153,9 @@ int main() {
     std::printf("%s, volume %.1f\n", s.verdict().c_str(), s.volume);
 
     stlx::repair(mesh);                                      // weld, drop degenerates, fix orientation
+
+    std::vector<stlx::PrintOrientation> best = stlx::findPrintOrientations(mesh);
+    if (!best.empty()) stlx::orientForPrint(mesh, best[0]);  // least support, on the bed
 
     stlx::Framebuffer fb(1280, 720);
     stlx::Camera cam;
@@ -153,6 +179,7 @@ int main() {
 | `stlx/mesh.h` | `Mesh`: an indexed triangle mesh, welded on load; transform, centre, place on bed, weld, clean up |
 | `stlx/stl_io.h` | `loadStl`, `loadStlFromMemory`, `saveStl`, `encodeStl`: binary and ASCII, VisCAM / Materialise colours, safe on damaged files |
 | `stlx/analysis.h` | `analyze`, edges, shells, overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ` |
+| `stlx/orient.h` | `findPrintOrientations`, `orientForPrint`: the best ways to lay a model on a printer's bed |
 | `stlx/primitives.h` | box, sphere, cylinder, cone, torus, gear |
 | `stlx/camera.h` | orbit camera: views, framing, perspective / orthographic, picking rays |
 | `stlx/render.h` | `Renderer` (multithreaded software rasterizer), `RenderOptions`, modes, materials, colormaps, `pick`, `project` |

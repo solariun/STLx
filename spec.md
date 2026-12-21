@@ -1,4 +1,4 @@
-# STLx — Specification (SDD), v1.1.1
+# STLx — Specification (SDD), v1.2.0
 
 **What it is.** STLx is a C++11 library with no dependencies that loads, checks, repairs and renders STL meshes,
 plus **stlview**, a full terminal application built on it and on [Graphicx](https://github.com/solariun/Graphicx):
@@ -7,9 +7,9 @@ eight colour modes, fourteen materials, four light rigs, five terminal pixel mod
 measuring, repair, and PNG / STL export. Every core function lives in the library so any program can reuse it;
 the terminal parts are a separate adapter library with a reusable Graphicx widget, `stlx::MeshView` (§0.1, D1).
 
-**Status (2026-12-21).** v1.1.0 (wireframe overlay, quadrants by default); v1.0.0 written in one session: core library (`libstlx`), Graphicx adapter
-(`libstlx-gfx`), `stlview`, four examples, two test programs. **Verified:** 356 checks pass (`make test`: 287 core,
-69 interface), also under AddressSanitizer + UndefinedBehaviorSanitizer (E3); the core loads, analyses and renders
+**Status (2026-12-21).** v1.2.0 (print orientation); v1.1.0 (wireframe overlay, quadrants by default); v1.0.0 written in one session: core library (`libstlx`), Graphicx adapter
+(`libstlx-gfx`), `stlview`, four examples, two test programs. **Verified:** 430 checks pass (`make test`: 343 core,
+87 interface), also under AddressSanitizer + UndefinedBehaviorSanitizer (E3); the core loads, analyses and renders
 the five 0.8–2.2 M-triangle models in `../STL` (E2); every source compiles under D3 with no warning. **Not
 verified:** a Linux build (P1); a real terminal session by a person (the screenshots are gfx-snap's emulator, E4).
 
@@ -22,6 +22,7 @@ the code disagree, the disagreement is a defect to be resolved here first.
 
 | Date | Change |
 |---|---|
+| 2026-12-21 | **v1.2.0.** Asked by Gustavo: "add an option to visualize the best position for printing and also an option to save the position to the file". New `stlx/orient.h` (`findPrintOrientations`, `evaluatePrintOrientation`, `orientForPrint`, `rotationToBed`, §4.1, D15). Viewer: `P` / Tools › Best print orientation / Orient button finds the best choices in the background, turns the model onto the best one, shows overhangs in colour with the support footprint in red on the bed, from a lower camera; `P` again cycles through the choices, Tools › Undo the orientation goes back; `W` / File › Save position to file asks, then writes the model as shown into the file it came from (format kept, D16). Info panel rows Print / Support / On the bed. `--orient` on the command line (with `--info`: the ranked list). The overhang rule changed for `isOverhang`, the overhang colour mode and the orientation score: a face is on the bed only when its centre is (before: its lowest corner), so a slope rising from the bed counts as needing support (D17). |
 | 2026-12-21 | **v1.1.1.** Asked by Gustavo, with a picture of narrow panels: "make the left and right panel like that, small for maximum visualization". Default widths: browser 13 % (min 20 cells), side column 15 % of the rest (min 28), information 25 % of the side (min 18 rows). Screenshots regenerated. |
 | 2026-12-21 | **v1.1.0.** Asked by Gustavo: "add the option for wireframe as well" and "use Quadrant as the default pixels". `RenderOptions::showWireframe` and `wireOpacity` draw every triangle edge over any render mode (depth-tested in edgeColor; see-through and depth-cued in X-ray and points, where no surface hides them); `w` key, Render menu item, Wire toolbar button, Settings › Scene check and opacity slider, `--wire`. Edge drawing is faster: vertex screen positions are computed once per frame and each band skips the edges outside its rows (wireframe of the 2.15 M-triangle warrior at 640 × 480: 412 → 264 ms). Quadrants (2 × 2 per cell) is now the default pixel mode of the viewer and `--print`. New screenshot `torus-wire.png`. |
 | 2026-12-21 | **v1.0.0.** Asked by Gustavo: "create another repo, using our Graphics … a terminal based and full featured and rich experience for rendering STL files … All core functionalities and items must be written as a lib on its own, so it can be reused by anyone"; during the work: Graphicx as a submodule with `git submodule sync` / `update --init --recursive` on every `make`; the three (later five) models in `../STL` as test cases; "add color to the STL rendering"; "a browser at the left side so we can see all the STL only files down the directory"; "all the controls for better experience, full featured"; screenshots in the README. Core: `math.h`, `mesh.h`, `stl_io.h`, `analysis.h`, `primitives.h`, `camera.h`, `render.h`, `stlx.h`. Adapter: `stlx/gfx/gfx.h` (`toImage`, `printMesh`, `MeshView`). App: `app/browser.*`, `app/viewer.*`, `app/main.cpp`. Tests `tests/test_core.cpp`, `tests/test_view.cpp`; examples `render-ppm`, `analyze`, `print`, `viewer`; `tools/screenshots.sh`; `models/` (six generated shapes). Defects found by the tests and fixed before the first commit: upper-case `SOLID` files were taken for binary; a file holding only `solid` was accepted; lines drew slightly different pixels depending on how rows were shared between threads (now clipped to the screen, not the band); the help text opened scrolled to its end; UBSan found float-to-int overflows in pixel bounds of geometry next to the eye (now clamped first). |
@@ -62,6 +63,9 @@ alone (`examples/render-ppm.cpp`, `examples/analyze.cpp` prove it at every build
 | D11 | **The browser shows only STL files and only folders that hold them** (at any depth), with sizes; hidden and build / dependency folders are skipped; the scan is bounded (depth 10, 60 000 entries) and does not follow links. | Gustavo: "a browser at the left side so we can see all the STL only files down the directory". |
 | D12 | **Every key is also a menu item** (Graphicx actions), every setting is also in the settings form, and both edit one set of variables (`Settings`), copied into the view before each frame. | Gustavo: "all the controls for better experience, full featured"; Graphicx D7 ("all keys must have at least a mouse button"). |
 | D13 | **Loading, analysis, up-axis changes, repairs and placing on the bed run on a background thread**; the view keeps showing the previous mesh until the new one is ready; a newer open request replaces a queued one. | A 100 MB file takes about 0.7 s to load and analyse (E2): the interface must not stop. |
+| D15 | **Print orientation is a score, searched then refined.** Directions tried: the 6 axes, 256 spread evenly (Fibonacci sphere), and the normals of the 48 largest flat areas; the best 12 are refined by hill climbing (8° down to 0.5°). Score = support volume / (surface × diagonal) + 0.004 × (1 − min(contact / 2 % of the surface, 1)) + 0.002 × height / diagonal. Above 200 000 triangles the search runs on every n-th triangle, then the best 24 are scored exactly. Choices returned are at least 20° apart. | Support material is what costs time, plastic and surface quality, so it dominates; a model balancing on a point fails, so too little contact costs; height breaks ties. Tuned on the primitives (box on its largest face, cone and cylinder on their bases, gear flat, a turned torus back flat) and the seven Meshy models (figurines with a base stay upright; the others roughly halve their support). |
+| D16 | **Saving the position overwrites the open file, only after a confirmation**, keeping its format (binary stays binary, ASCII stays ASCII), atomically (D8). Afterwards the up-axis setting is reset to Z, since the file now holds the model as shown. A shown primitive has no file: Save STL as. | Gustavo asked to "save the position to the file"; overwriting is not reversible, so it asks. |
+| D17 | **A face is on the bed when its centre is within 0.01 % of the diagonal of the lowest point** (overhang analysis, overhang colour mode, orientation score). | With the old lowest-corner rule a cone lying on its side looked support-free: every face along its underside touches the bed with one corner. |
 | D14 | **Screenshots are real**: `tools/screenshots.sh` runs `stlview` through Graphicx's `gfx-snap` (pseudo-terminal + terminal emulator) on the models in `$MODELS` (default `../STL`, else the built-in shapes). The browser shows the home directory as `~`. | Gustavo: "on the readme also add screenshots"; no user name in published pictures. |
 
 ## 1. Files and build
@@ -108,6 +112,9 @@ lengths, overhang area for a given angle (bed faces excluded), a one-line verdic
 
 **R4 Edits and repair.** Transform (mirrors keep outward winding), centre, place on bed, flip, weld with tolerance,
 remove degenerate and unused, orient consistently and outward per shell, simplify, append, slice at a height.
+R4.1 Find the best orientations for 3D printing (least support, enough contact, low), turn the mesh to one and put it
+on the bed (D15). R4.2 In the viewer: preview it (overhangs and their support footprint shown), cycle through the
+choices, undo, and save the position into the file it came from (D16).
 
 **R5 Rendering.** R5.1 Render modes: shaded (smooth with a crease angle), flat, shaded + wire, hidden line
 (feature edges + silhouettes on paper surfaces), wireframe (depth-cued, open edges red), points, x-ray. R5.2
@@ -166,8 +173,8 @@ renames.
 triangles); an edge with one triangle is open, with three or more non-manifold, two running the same direction
 inconsistent. Volume and centroids are summed about the box centre (precision far from the origin). Shells: union-
 find over vertices joined by triangles. Genus `(2 − χ) / 2` for a watertight single shell. Overhang: the normal
-within `90° − angle` of straight down (`n.z < −cos(angle)`) and the triangle's lowest corner above the bed (min z +
-0.01 % of the diagonal). `orientConsistently`: flood fill per shell across manifold edges, then shells that are
+within `90° − angle` of straight down (`n.z < −cos(angle)`) and the triangle's centre above the bed (min z +
+0.01 % of the diagonal, D17). `orientConsistently`: flood fill per shell across manifold edges, then shells that are
 closed with negative volume are turned inside out. `simplify`: a grid of about √(target / 5) cells along the
 longest side, each cell's vertices averaged, collapsed triangles dropped.
 
@@ -187,6 +194,21 @@ visible, softened 3 × 3, darkening background pixels by up to 50 %; skipped whe
 clipped to the near plane and the screen, DDA, depth-tested in linear depth with a 0.2 % + 0.4 %-of-radius bias,
 alpha-blended in linear light. Grid: a "nice" step (1 / 2 / 5 × 10ⁿ) giving at most one line per 12 pixels over
 1.3 × the model's footprint, every fifth line brighter.
+
+### 4.1 Print orientation
+
+`findPrintOrientations` (D15) prepares triangle areas once, scores every candidate direction on all cores, sorts,
+refines the best, re-scores exactly when sampled, and keeps choices more than `minSeparation` apart. One score:
+heights along `up = −down`; lowest and highest vertex give the height; a triangle facing down more than the overhang
+angle is contact when within 10° of straight down and its highest corner within 0.3 % of the diagonal of the bed,
+otherwise an overhang when its centre is above the bed; its support is area × |n·up| × centre height. `rotationToBed`
+is the shortest rotation taking `down` to −Z (a half turn about X for +Z). `orientForPrint` = transform +
+`placeOnBed`. Measured with 8 threads: 0.1–0.8 s for the 0.5–2.8 M-triangle Meshy models, under 3 ms for the
+primitives.
+
+The renderer, in the overhang colour mode, also flattens every overhang onto the bed and tints those floor pixels red
+(the shadow pass, a second bit of its mask; triangles under a pixel mark their centre's pixel), since overhangs face
+down and cannot be seen from above.
 
 ## 5. Terminal adapter, as built
 
@@ -220,13 +242,16 @@ F5 reload, s export PNG, S save screen, Ctrl+S save STL (a name ending `.ascii.s
 zoom; F3 side panel; F11 / Z model only; \` statistics; Esc keys to the view. **Render** m / M mode, x pixel mode, Q
 quality, l lights, * / / brighter / darker, o occlusion, u outlines, e edges, w wireframe overlay, g grid, h shadow, b bounds, A axes, G
 gizmo, B cull. **Colour** c / C colour mode, k / K material, j colormap, t theme. **Tools** d measure, D clear, \\
-cut, \| cut axis, < / > move the cut, F flip it, y up axis, p place on bed, R repair, O overhangs. In the 3D view:
+cut, \| cut axis, < / > move the cut, F flip it, y up axis, p place on bed, R repair, O overhangs, P best print orientation (again: the next
+choice), Undo the orientation (menu). **File** also: W save position to file (asks first). In the 3D view:
 arrows orbit, Shift+arrows pan, [ / ] roll.
 
 Settings form sections: View (render, pixels, quality, orthographic, field of view, turntable, spin speed, gizmo,
 statistics), Colour (mode, material, colormap, theme), Light (rig, intensity, exposure, occlusion and strength,
 outlines, smoothing angle), Scene (grid, shadow, bounds, axes, wireframe and its opacity, edges and their angle, culling), Cut (on, axis,
-position, flip), Model (up axis, overhang angle, Repair, On bed, PNG, Save STL).
+position, flip), Model (up axis, overhang angle, Repair, On bed, Orient, Undo turn, Save to file, PNG, Save STL). While an
+orientation is shown the information panel adds Print (choice n of N), Support (share of the surface) and On the
+bed (contact area).
 
 Information panel: name, format and file size, load time, triangles, vertices, size, volume, area, shells, verdict
 (green when watertight, consistent and outward), genus, bad normals, degenerate triangles, overhang share, centre
@@ -237,7 +262,8 @@ position, normal), mode, material or colour mode, pixel mode, render time.
 
 `stlview [options] [file.stl | folder]` — no output option: the viewer (needs a terminal). `--print` (into the
 terminal; `--size CxR`, `--256`), `--png FILE` (`--size WxH`, 2× supersampled), `--info`, `--save FILE` (`--ascii`)
-do their job and exit. Model: `--generate NAME`, `--up z|y|x`, `--repair`, `--bed`. Look: `--mode`, `--color`,
+do their job and exit. Model: `--generate NAME`, `--up z|y|x`, `--repair`, `--bed`, `--orient` (best print orientation; with
+`--info` the ranked choices). Look: `--mode`, `--color`,
 `--material`, `--colormap`, `--light`, `--pixels`, `--view`, `--theme`, `--ortho`, `--wire`, `--edges`, `--bounds`, `--axes`,
 `--no-grid`, `--no-shadow`, `--no-ao`, `--no-outline`, `--no-browser`, `--no-panel`. Exit status 0, 1 (a file
 error), 2 (usage).
@@ -246,11 +272,12 @@ error), 2 (usage).
 
 | # | What | Result |
 |---|---|---|
-| E1 | `make test` | test-core 287 checks, test-view 69 checks, 0 failed (2026-12-21, v1.1.0). Covers: math and inverse; all primitives watertight, consistent, outward, single-shell, with exact box volume / area / Euler / genus and sphere / torus volumes within 1–2 %; binary and ASCII round trips (welding restored, volumes equal); "solid" headers on binary files; VisCAM and Materialise colours and colour round trip; upper-case and multi-solid ASCII; oversize counts, truncation, NaN / ∞, limits, degenerate facets, quads, missing numbers; 200 rounds of random bytes; holes, shells, flips fixed, inside-out fixed, mirror transform, welding a jittered soup, overhang area, corner normals, slicing, simplification, edge lists, edits; camera views, framing (every corner inside, both projections), rays, zoom, pitch clamp; renderer coverage, lighting, picking, projection, culling, cut (40–60 % left), identical output on 1 and 7 threads (with and without the wireframe overlay), the overlay changing every mode but the two that already draw every edge, its opacity, every mode × colour mode, names, materials, empty mesh, zero framebuffer, camera inside the model, PPM, downsampling, file colours. Interface: printing in two pixel and colour modes, pixel geometry, MeshView render / pick / drag / wheel / keys / offscreen picture / two-click measure; the browser (hidden folders, folders without STL, case, neighbours); the viewer: load in the background, panels and menu shown, verdict, keys for mode, colour, pixels (quadrants by default), wireframe overlay, material, grid, views, next file, model-only toggle, help open / close, cut and its position, up axis (axes swapped), place on bed, repair, a shown primitive, a missing file, every non-file action run, tiny terminals. |
+| E1 | `make test` | test-core 343 checks, test-view 87 checks, 0 failed (2026-12-21, v1.2.0). Print orientation: rotationToBed for five directions; a turned cone back on its base (no overhang, base in contact, height 40); choices sorted and 20° apart; cylinder upright, box on its largest face; a turned torus back flat with score and analysis agreeing; same answer on 1 and 7 threads; empty mesh; the sampled path on a 240 000-triangle cylinder; in the viewer P, P again, undo, W asking and Escape leaving the file, writing into an ASCII file (still ASCII, turned, on the bed), no file for a primitive. Covers: math and inverse; all primitives watertight, consistent, outward, single-shell, with exact box volume / area / Euler / genus and sphere / torus volumes within 1–2 %; binary and ASCII round trips (welding restored, volumes equal); "solid" headers on binary files; VisCAM and Materialise colours and colour round trip; upper-case and multi-solid ASCII; oversize counts, truncation, NaN / ∞, limits, degenerate facets, quads, missing numbers; 200 rounds of random bytes; holes, shells, flips fixed, inside-out fixed, mirror transform, welding a jittered soup, overhang area, corner normals, slicing, simplification, edge lists, edits; camera views, framing (every corner inside, both projections), rays, zoom, pitch clamp; renderer coverage, lighting, picking, projection, culling, cut (40–60 % left), identical output on 1 and 7 threads (with and without the wireframe overlay), the overlay changing every mode but the two that already draw every edge, its opacity, every mode × colour mode, names, materials, empty mesh, zero framebuffer, camera inside the model, PPM, downsampling, file colours. Interface: printing in two pixel and colour modes, pixel geometry, MeshView render / pick / drag / wheel / keys / offscreen picture / two-click measure; the browser (hidden folders, folders without STL, case, neighbours); the viewer: load in the background, panels and menu shown, verdict, keys for mode, colour, pixels (quadrants by default), wireframe overlay, material, grid, views, next file, model-only toggle, help open / close, cut and its position, up axis (axes swapped), place on bed, repair, a shown primitive, a missing file, every non-file action run, tiny terminals. |
 | E2 | `STLX_MODELS=../STL ./bin/test-core`, Apple M-series, 8 threads | All five Meshy AI models load, analyse and render (320 × 200): Obsidian King 816 923 triangles (92 ms), Black Purple Scale Dragon 1 160 635 (126 ms), Violet Wraith 1 386 700 (175 ms), The One Ring 1 494 851 (164 ms), Water Breathing Warrior 2 152 719 (208 ms). Loading + analysis in stlview: 0.24–0.36 s for the 39–55 MB files, 0.6–0.7 s for the 103 MB one. None of the five is watertight (3–45 open edges; some non-manifold), which the verdict reports. |
 | E3 | Both test programs built with `-fsanitize=address,undefined` | 277 + 66 checks pass with no report (2026-12-21). The first run found float-to-int overflows in the pixel bounds of lines and triangles very close to the eye; pixel bounds are now clamped in float before conversion (`floorPx` / `ceilPx`). |
-| E5 | `git clone --recursive https://github.com/solariun/STLx.git && make && make test` | Builds, 343 checks pass (2026-12-21). |
-| E4 | `make screenshots` | Ten pictures in `docs/img/`, each what stlview drew in a 100–160 column pseudo-terminal (gfx-snap). |
+| E5 | `git clone --recursive https://github.com/solariun/STLx.git && make && make test` | Builds, 343 checks pass (2026-12-21, v1.0.0). |
+| E6 | `STLX_MODELS=../STL ./bin/test-core` (v1.2.0), print orientation | 378 checks pass; the best choice never scores worse than the file's own position. Support volume, file position → best: dragon 44 165 → 39 330 (level on its base, contact 80 → 2 819), wraith 7 084 → 2 629, warrior 25 482 → 11 809, ring 161 877 → 138 313 (turned over), mask 3 001 → 1 077; the king (2 308 → 2 033, 6° tilt) and both ichigo figurines stay upright on their bases. |
+| E4 | `make screenshots` | Twelve pictures in `docs/img/`, each what stlview drew in a 100–160 column pseudo-terminal (gfx-snap). |
 
 ## 10. Open problems
 

@@ -69,7 +69,7 @@ Settings::Settings()
       showPanel(true) {}
 
 struct Viewer::Job {
-    Job() : done(false), ms(0), reframe(true), newFile(false) {}
+    Job() : done(false), ms(0), reframe(true), newFile(false), orient(false), orientIndex(0) {}
     std::thread thread;
     std::atomic<bool> done;
     std::string label, path, error;
@@ -79,12 +79,18 @@ struct Viewer::Job {
     double ms;
     bool reframe, newFile;
     int up;
+    // Print orientation jobs: the choices, the one applied, and (first
+    // time) the mesh before turning.
+    bool orient;
+    std::vector<stlx::PrintOrientation> orients;
+    int orientIndex;
+    std::unique_ptr<stlx::Mesh> base;
 };
 
 Viewer::Viewer(const Settings& settings)
     : s_(settings), app_(gfx::theme("blue")), browserPanel_(" Models "), infoPanel_(" Model "), settingsPanel_(" Settings "),
       leftSplit_(true), rightSplit_(true), panelSplit_(false), help_(" Keys and mouse "), helpOpen_(false), highlight_(-1),
-      frame_(0), loadMs_(0), appliedUp_(0) {
+      frame_(0), loadMs_(0), appliedUp_(0), orientIndex_(0), colorBeforeOrient_(0) {
     const std::vector<stlx::Material>& mats = stlx::materials();
     for (size_t i = 0; i < mats.size(); ++i) materialNames_.push_back(mats[i].name);
     themeNames_ = gfx::themeNames();
@@ -196,6 +202,7 @@ void Viewer::buildActions() {
     a.add("file.png", "Export picture (PNG)…", [this]() { exportPng(); }).key('s').group("File");
     a.add("file.screen", "Save screen as PNG…", [this]() { screenshot(); }).key('S').group("File");
     a.add("file.save", "Save STL as…", [this]() { exportStl(); }).ctrlKey('s').group("File");
+    a.add("file.saveorient", "Save position to file", [this]() { saveToFile(); }).key('W').group("File");
     a.add("file.quit", "Quit", [this]() { app_.quit(); }).key('q').group("File");
 
     // View
@@ -294,6 +301,15 @@ void Viewer::buildActions() {
     a.add("tools.up", "Up axis", [this]() { applyUpAxis((s_.up + 1) % 3); })
         .key('y').label([this]() { return std::string("Up axis: ") + kUpLabels[s_.up]; }).group("Tools");
     a.add("tools.bed", "Place on the bed", [this]() { placeOnBed(); }).key('p').group("Tools");
+    a.add("tools.orient", "Best print orientation", [this]() { bestOrientation(); })
+        .key('P')
+        .label([this]() {
+            return orients_.empty() ? std::string("Best print orientation")
+                                    : "Next print orientation (" + std::to_string(static_cast<long long>(orientIndex_ + 1)) +
+                                          " of " + std::to_string(static_cast<long long>(orients_.size())) + ")";
+        })
+        .group("Tools");
+    a.add("tools.orientundo", "Undo the orientation", [this]() { undoOrientation(); }).group("Tools");
     a.add("tools.repair", "Repair (weld, orient, clean)", [this]() { repairMesh(); }).key('R').group("Tools");
     a.add("tools.overhang", "Show overhangs", [this]() { s_.color = s_.color == 7 ? 0 : 7; })
         .key('O').checked([this]() { return s_.color == 7; }).group("Tools");
@@ -309,7 +325,7 @@ void Viewer::buildActions() {
 
     menu_.bar = true;
     menu_.menu("File", {"file.open", "file.browser", "-", "file.next", "file.prev", "file.reload", "file.up", "-", "file.png",
-                        "file.screen", "file.save", "-", "file.quit"});
+                        "file.screen", "file.save", "file.saveorient", "-", "file.quit"});
     menu_.menu("View", {"view.front", "view.back", "view.left", "view.right", "view.top", "view.bottom", "view.iso",
                         "view.isoback", "-", "view.fit", "view.reset", "view.zoomin", "view.zoomout", "view.ortho",
                         "view.rotate", "-", "view.panel", "view.zen", "view.stats"});
@@ -321,7 +337,8 @@ void Viewer::buildActions() {
                          "color.shells", "color.overhang", "-", "material.next", "material.prev", "colormap.next",
                          "theme.next"});
     menu_.menu("Tools", {"tools.measure", "tools.clear", "-", "tools.cut", "tools.cutaxis", "tools.cutback", "tools.cutfwd",
-                         "tools.cutflip", "-", "tools.up", "tools.bed", "tools.repair", "tools.overhang"});
+                         "tools.cutflip", "-", "tools.up", "tools.bed", "tools.repair", "tools.overhang", "-",
+                         "tools.orient", "tools.orientundo", "file.saveorient"});
     menu_.menu("Help", {"help.keys", "help.about"});
     menu_.action("view.fit", "Fit");
     menu_.action("render.next", "Mode");
@@ -329,6 +346,7 @@ void Viewer::buildActions() {
     menu_.action("color.next", "Colour");
     menu_.action("material.next", "Material");
     menu_.action("view.rotate", "Spin");
+    menu_.action("tools.orient", "Orient");
     menu_.action("tools.measure", "Measure");
     menu_.action("file.png", "PNG");
 }
@@ -379,6 +397,9 @@ void Viewer::buildSettingsForm() {
     form_.slider("Overhang", 10.0, 80.0, &s_.overhang, 1.0);
     form_.button("Repair", [this]() { repairMesh(); });
     form_.button("On bed", [this]() { placeOnBed(); });
+    form_.button("Orient", [this]() { bestOrientation(); });
+    form_.button("Undo turn", [this]() { undoOrientation(); });
+    form_.button("Save to file", [this]() { saveToFile(); });
     form_.button("PNG", [this]() { exportPng(); });
     form_.button("Save STL", [this]() { exportStl(); });
     form_.onFieldChange = [this](const std::string& label) {
@@ -460,12 +481,29 @@ void Viewer::finishJob() {
             loadError_.clear();
             appliedUp_ = j->up;
         }
+        if (j->orient) {
+            if (orients_.empty()) colorBeforeOrient_ = s_.color;
+            orients_ = j->orients;
+            orientIndex_ = j->orientIndex;
+            if (j->base) orientBase_.reset(j->base.release());
+            s_.color = 7;  // overhangs in colour: what would need support
+        } else {
+            clearOrientation();
+        }
         highlight_ = -1;
         pickText_.clear();
+        if (j->orient) {
+            // A lower view than usual: the model's sides and the red
+            // support footprint on the bed both show.
+            view_.camera.setView(stlx::View::Iso);
+            view_.camera.pitch = 22;
+        }
         view_.setMesh(mesh_.get(), j->reframe);
         updateInfo();
         if (j->newFile)
             app_.notify(baseName() + ": " + count(stats_.triangles) + " triangles in " + fmt("%.0f ms", j->ms), 4, Tone::Good);
+        else if (j->orient)
+            app_.notify(j->label + "  (P: next, Save position to file: W)", 6, Tone::Good);
         else
             app_.notify(j->label + " done", 3, Tone::Good);
     }
@@ -596,6 +634,124 @@ void Viewer::placeOnBed() {
         j.stats = stlx::analyze(*j.mesh, ao);
         j.reframe = true;
     });
+}
+
+// ------------------------------------------------------ print orientation --
+
+namespace {
+
+std::string describe(const std::vector<stlx::PrintOrientation>& list, int i) {
+    const stlx::PrintOrientation& o = list[static_cast<size_t>(i)];
+    return "print orientation " + std::to_string(static_cast<long long>(i + 1)) + " of " +
+           std::to_string(static_cast<long long>(list.size())) +
+           fmt(": support %.1f %%", o.overhangShare * 100) + fmt(", on the bed %.1f", o.contactArea) +
+           fmt(", height %.1f", o.height);
+}
+
+}  // namespace
+
+void Viewer::clearOrientation() {
+    orients_.clear();
+    orientIndex_ = 0;
+    orientBase_.reset();
+}
+
+void Viewer::bestOrientation() {
+    if (!mesh_ || job_) return;
+    if (!orients_.empty()) {  // shown already: the next choice
+        applyOrientation((orientIndex_ + 1) % static_cast<int>(orients_.size()));
+        return;
+    }
+    stlx::Mesh copy(*mesh_);
+    float overhang = static_cast<float>(s_.overhang);
+    startJob("finding the print orientation", [copy, overhang](Job& j) mutable {
+        stlx::OrientOptions oo;
+        oo.overhangDegrees = overhang;
+        j.orients = stlx::findPrintOrientations(copy, oo);
+        if (j.orients.empty()) {
+            j.error = "nothing to orient";
+            return;
+        }
+        j.base.reset(new stlx::Mesh(copy));
+        stlx::orientForPrint(copy, j.orients[0]);
+        j.mesh.reset(new stlx::Mesh(copy));
+        stlx::AnalyzeOptions ao;
+        ao.overhangDegrees = overhang;
+        j.stats = stlx::analyze(*j.mesh, ao);
+        j.orient = true;
+        j.orientIndex = 0;
+        j.reframe = true;
+        j.label = describe(j.orients, 0);
+    });
+}
+
+void Viewer::applyOrientation(int index) {
+    if (!orientBase_ || job_ || index < 0 || index >= static_cast<int>(orients_.size())) return;
+    stlx::Mesh copy(*orientBase_);
+    std::vector<stlx::PrintOrientation> list = orients_;
+    float overhang = static_cast<float>(s_.overhang);
+    startJob("turning the model", [copy, list, index, overhang](Job& j) mutable {
+        stlx::orientForPrint(copy, list[static_cast<size_t>(index)]);
+        j.mesh.reset(new stlx::Mesh(copy));
+        stlx::AnalyzeOptions ao;
+        ao.overhangDegrees = overhang;
+        j.stats = stlx::analyze(*j.mesh, ao);
+        j.orient = true;
+        j.orients = list;
+        j.orientIndex = index;
+        j.reframe = true;
+        j.label = describe(list, index);
+    });
+}
+
+void Viewer::undoOrientation() {
+    if (!orientBase_ || job_) return;
+    stlx::Mesh copy(*orientBase_);
+    float overhang = static_cast<float>(s_.overhang);
+    s_.color = colorBeforeOrient_;
+    startJob("orientation undone", [copy, overhang](Job& j) mutable {
+        j.mesh.reset(new stlx::Mesh(copy));
+        stlx::AnalyzeOptions ao;
+        ao.overhangDegrees = overhang;
+        j.stats = stlx::analyze(*j.mesh, ao);
+        j.reframe = true;
+    });
+}
+
+bool Viewer::writeOpenFile(std::string& error) {
+    if (!mesh_ || path_.empty()) {
+        error = "not from a file: use Save STL as";
+        return false;
+    }
+    stlx::StlFormat f = fileInfo_.format == stlx::StlFormat::Ascii ? stlx::StlFormat::Ascii : stlx::StlFormat::Binary;
+    if (!stlx::saveStl(path_, *mesh_, f, error)) return false;
+    // The file now holds the model as shown.
+    clearOrientation();
+    s_.up = appliedUp_ = 0;
+    struct stat st;
+    if (::stat(path_.c_str(), &st) == 0) fileInfo_.fileSize = static_cast<std::uint64_t>(st.st_size);
+    updateInfo();
+    return true;
+}
+
+void Viewer::saveToFile() {
+    if (!mesh_ || job_) return;
+    if (path_.empty()) {
+        app_.notify("not from a file: use Save STL as", 5, Tone::Warn);
+        return;
+    }
+    std::string name = path_.substr(path_.find_last_of('/') + 1);
+    app_.confirm("Save position to file",
+                 "Write the model as shown (turned and on the bed) into\n" + name +
+                     "?\nIts current position in the file is replaced.",
+                 [this, name]() {
+                     std::string err;
+                     if (writeOpenFile(err))
+                         app_.notify("saved the position to " + name, 5, Tone::Good);
+                     else
+                         app_.notify(err, 8, Tone::Bad);
+                 },
+                 "Save", "Cancel");
 }
 
 // ----------------------------------------------------------------- export --
@@ -742,6 +898,14 @@ void Viewer::updateInfo() {
     if (s.degenerate) info_.add("Degenerate", count(s.degenerate), Tone::Warn);
     double pct = s.surfaceArea > 0 ? s.overhangArea / s.surfaceArea * 100 : 0;
     info_.add("Overhang", fmt("%.1f %%", pct) + fmt(" > %.0f°", s.overhangDegrees), pct > 10 ? Tone::Warn : Tone::Normal);
+    if (!orients_.empty()) {
+        const stlx::PrintOrientation& o = orients_[static_cast<size_t>(orientIndex_)];
+        info_.add("Print", "choice " + std::to_string(static_cast<long long>(orientIndex_ + 1)) + " of " +
+                               std::to_string(static_cast<long long>(orients_.size())),
+                  Tone::Good);
+        info_.add("Support", fmt("%.1f %% of the surface", o.overhangShare * 100), o.overhangShare > 0.1 ? Tone::Warn : Tone::Normal);
+        info_.add("On the bed", fmt("%.1f", o.contactArea), o.contactArea > 0 ? Tone::Normal : Tone::Warn);
+    }
     info_.add("Centre", fmtVec(s.centerOfMass, 1));
     info_.add("Min", fmtVec(s.bounds.min, 1));
     info_.add("Max", fmtVec(s.bounds.max, 1));

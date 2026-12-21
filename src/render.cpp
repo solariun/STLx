@@ -854,8 +854,9 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
                             break;
                         case ColorMode::Overhang:
                             if (Nf.z < -cosOver) {
-                                float lo = std::min(m.vertices[t.a].z, std::min(m.vertices[t.b].z, m.vertices[t.c].z));
-                                if (lo > I.box.min.z + bedTol) {
+                                // On the bed only when its centre is (as isOverhang).
+                                float mid = (m.vertices[t.a].z + m.vertices[t.b].z + m.vertices[t.c].z) / 3.0f;
+                                if (mid > I.box.min.z + bedTol) {
                                     float sev = clampf((-Nf.z - cosOver) / std::max(1e-3f, 1 - cosOver), 0, 1);
                                     albedo = toLinear(mix(hexColor(0xFF9030), hexColor(0xE01818), sev));
                                 }
@@ -920,19 +921,32 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
     // 6. floor: shadow, then grid
     float floorZ = I.box.min.z;
     bool above = I.eye.z > floorZ;
-    if (o.showShadow && above && faces && mesh.triangleCount() && o.mode != RenderMode::Points) {
+    // In the overhang colour mode the floor also shows where support would
+    // stand: every overhang flattened onto the bed, in red (overhangs face
+    // down, so from above this is how they show).
+    bool supports = o.colorMode == ColorMode::Overhang;
+    if ((o.showShadow || supports) && above && faces && mesh.triangleCount() && o.mode != RenderMode::Points) {
         I.shadow.assign(static_cast<size_t>(W) * H, 0);
         Impl* ip = &I;
         const Mesh* mp = &mesh;
         Framebuffer* fp = &fb;
-        bands(H, threads, [ip, mp, fp, floorZ, W](int y0, int y1) {
+        float cosOver = std::cos(radians(o.overhangAngle)), bedTol = I.radius * 2e-4f;
+        bool shadowOn = o.showShadow;
+        bands(H, threads, [ip, mp, fp, floorZ, W, supports, shadowOn, cosOver, bedTol](int y0, int y1) {
             const Mesh& m = *mp;
             Framebuffer& fb = *fp;
             // Every triangle flattened on the floor; stride through huge
-            // meshes (a shadow does not need every sliver).
+            // meshes (a shadow does not need every sliver).  Mask: bit 1
+            // shadow, bit 2 support.
+            // Overhangs are all drawn (support must not look patchy).
             size_t step = m.triangleCount() > 400000 ? m.triangleCount() / 400000 + 1 : 1;
-            for (size_t i = 0; i < m.triangleCount(); i += step) {
+            for (size_t i = 0; i < m.triangleCount(); ++i) {
                 const Tri& t = m.triangles[i];
+                unsigned char bit = shadowOn && i % step == 0 ? 1 : 0;
+                if (supports && m.normals[i].z < -cosOver &&
+                    (m.vertices[t.a].z + m.vertices[t.b].z + m.vertices[t.c].z) / 3.0f > floorZ + bedTol)
+                    bit |= 2;
+                if (!bit) continue;
                 Vec3 p[3] = {m.vertices[t.a], m.vertices[t.b], m.vertices[t.c]};
                 float sx[3], sy[3], sz[3];
                 bool ok = true;
@@ -944,7 +958,16 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
                 }
                 if (!ok) continue;
                 float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
-                if (std::fabs(area) < 1e-12f) continue;
+                if (std::fabs(area) < 1.0f) {
+                    // Smaller than a pixel: its centre's pixel.
+                    float cx = (sx[0] + sx[1] + sx[2]) / 3, cy = (sy[0] + sy[1] + sy[2]) / 3;
+                    int px = static_cast<int>(clampf(cx, -1, static_cast<float>(W))), py = static_cast<int>(clampf(cy, -1, 1e9f));
+                    if (cx >= 0 && px < W && cy >= y0 && py < y1) {
+                        size_t k = static_cast<size_t>(py) * W + px;
+                        if ((sz[0] + sz[1] + sz[2]) / 3 < fb.depth_[k]) ip->shadow[k] |= bit;
+                    }
+                    continue;
+                }
                 int ix0 = floorPx(std::min(sx[0], std::min(sx[1], sx[2])), 0, W),
                     ix1 = ceilPx(std::max(sx[0], std::max(sx[1], sx[2])), -1, W - 1),
                     iy0 = floorPx(std::min(sy[0], std::min(sy[1], sy[2])), y0, y1),
@@ -959,25 +982,31 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
                         if (e0 < -0.02f || e1 < -0.02f || e2 < -0.02f) continue;
                         size_t k = static_cast<size_t>(py) * W + px;
                         float z = e0 * sz[0] + e1 * sz[1] + e2 * sz[2];
-                        if (z < fb.depth_[k]) ip->shadow[k] = 1;
+                        if (z < fb.depth_[k]) ip->shadow[k] |= bit;
                     }
             }
         });
-        // Soften: 3x3 average of the mask, darken.
+        // Soften: 3x3 average of the mask, darken (shadow) and tint red
+        // (support).
+        const Color red = hexColor(0xE02828);
         for (int y = 0; y < H; ++y)
             for (int x = 0; x < W; ++x) {
-                int s = 0, n = 0;
+                int s = 0, sup = 0, n = 0;
                 for (int j = -1; j <= 1; ++j)
                     for (int i = -1; i <= 1; ++i) {
                         int sx = x + i, sy = y + j;
                         if (sx < 0 || sy < 0 || sx >= W || sy >= H) continue;
-                        s += I.shadow[static_cast<size_t>(sy) * W + sx];
+                        unsigned char v = I.shadow[static_cast<size_t>(sy) * W + sx];
+                        s += v & 1;
+                        sup += (v >> 1) & 1;
                         ++n;
                     }
-                if (s) {
+                if (s || sup) {
                     size_t k = static_cast<size_t>(y) * W + x;
                     if (fb.id_[k] != Framebuffer::kNoTriangle) continue;
-                    fb.color_[k] = scale(fb.color_[k], 1 - 0.5f * s / n);
+                    Color c = scale(fb.color_[k], 1 - 0.5f * s / n);
+                    if (sup) c = mix(c, red, std::min(1.0f, 1.2f * sup / n) * 0.75f);
+                    fb.color_[k] = c;
                 }
             }
     }

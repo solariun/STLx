@@ -12,10 +12,11 @@
 #include "camera.h"
 #include "math.h"
 #include "mesh.h"
+#include "orient.h"
 #include "primitives.h"
 #include "render.h"
 #include "stl_io.h"
 
-#define STLX_VERSION "1.1.1"
+#define STLX_VERSION "1.2.0"
 
 #endif

@@ -33,6 +33,7 @@
 
 #include <graphicx/tui.h>
 #include <stlx/gfx/gfx.h>
+#include <stlx/orient.h>
 
 #include "browser.h"
 
@@ -74,6 +75,14 @@ public:
     void tick();
     int run(int fps = 30);
 
+    // Print orientation: the ranked choices found by "tools.orient" (empty
+    // when none is shown) and the one shown.
+    const std::vector<stlx::PrintOrientation>& orientations() const { return orients_; }
+    int orientationIndex() const { return orientIndex_; }
+    // Writes the model as shown into the file it came from (its format
+    // kept); "file.saveorient" asks first, then calls this.
+    bool writeOpenFile(std::string& error);
+
     // Actions by id (the same as the menus run): "view.front", "render.next"...
     bool trigger(const std::string& id) { return app_.trigger(id); }
 
@@ -95,6 +104,11 @@ private:
     void applyUpAxis(int newUp);
     void repairMesh();
     void placeOnBed();
+    void bestOrientation();
+    void applyOrientation(int index);
+    void undoOrientation();
+    void clearOrientation();
+    void saveToFile();
     std::string baseName() const;
 
     Settings s_;
@@ -120,6 +134,9 @@ private:
     double loadMs_;
     std::string pickText_;
     int appliedUp_;
+    std::vector<stlx::PrintOrientation> orients_;
+    int orientIndex_, colorBeforeOrient_;
+    std::unique_ptr<stlx::Mesh> orientBase_;  // the mesh before it was turned
 
     std::unique_ptr<Job> job_;
     std::string pending_;

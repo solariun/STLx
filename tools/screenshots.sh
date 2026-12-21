@@ -48,6 +48,7 @@ snap wraith-xray     120 40 5 -- $WRAITH --mode xray --material purple --view fr
 snap king-hidden     120 40 5 -- $KING --mode hidden-line --view front --pixels braille --no-browser --no-panel
 snap gear-overhang   120 36 4 -- --generate gear --material steel --edges --view iso --no-browser
 snap torus-wire      120 40 4 -- --generate torus --wire --material jade --view iso --no-browser --no-panel --pixels quadrants
+snap orient          160 48 9 -k 4:P -- $WARRIOR --no-browser
 snap help            140 46 4 -k '3:?' -- $DRAGON
 snap menu            120 36 4 -k 3:m -k 3.3:c -k 3.6:c -k 3.9:c -k 4.2:c -k 4.5:c -k 4.8:c -- --generate torus --no-browser
 # Printed into the terminal, no interface.

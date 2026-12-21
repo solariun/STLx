@@ -107,8 +107,10 @@ std::string MeshStats::verdict() const {
 bool isOverhang(const Mesh& mesh, size_t i, float deg, float bedZ, float tol) {
     const Vec3& n = mesh.normals[i];
     if (!(n.z < -std::cos(radians(deg)))) return false;
-    float lo = std::min(mesh.corner(i, 0).z, std::min(mesh.corner(i, 1).z, mesh.corner(i, 2).z));
-    return lo > bedZ + tol;
+    // On the bed only when its centre is: a face touching the bed with one
+    // corner but rising from it still needs support along its length.
+    float mid = (mesh.corner(i, 0).z + mesh.corner(i, 1).z + mesh.corner(i, 2).z) / 3.0f;
+    return mid > bedZ + tol;
 }
 
 size_t labelShells(const Mesh& mesh, const EdgeList& edges, std::vector<std::uint32_t>& shellOf) {

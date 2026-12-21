@@ -272,6 +272,61 @@ static void testViewer(const std::string& dir) {
     v.tick();
     screen.frame();
     CHECK(v.stats().genus == 1);
+    // Print orientation: a cone saved on its side (ASCII), turned back
+    // onto its base, the next choice, undo, then saved into its file.
+    {
+        stlx::Mesh cone = stlx::makeCone(20, 60);
+        cone.transform(stlx::Mat4::rotateX(90));
+        std::string path = dir + "/side.stl", err;
+        CHECK(stlx::saveStl(path, cone, stlx::StlFormat::Ascii, err));
+        v.settings().up = 0;  // the file as it is (an earlier check left Y up)
+        v.open(path);
+        v.waitIdle();
+        v.tick();
+        CHECK(v.mesh() && std::fabs(v.mesh()->bounds().size().z - 60) > 1);
+        screen.type("P");
+        v.waitIdle();
+        v.tick();
+        screen.frame();
+        CHECK(!v.orientations().empty() && v.orientationIndex() == 0);
+        CHECK(std::fabs(v.mesh()->bounds().size().z - 60) < 0.05 && std::fabs(v.mesh()->bounds().min.z) < 1e-4);
+        CHECK(v.settings().color == 7);  // overhangs shown
+        CHECK(screen.contains("Print"));
+        screen.type("P");
+        v.waitIdle();
+        v.tick();
+        CHECK(v.orientationIndex() == 1);
+        v.trigger("tools.orientundo");
+        v.waitIdle();
+        v.tick();
+        CHECK(v.orientations().empty() && v.settings().color == 0);
+        CHECK(std::fabs(v.mesh()->bounds().size().z - 60) > 1);
+        screen.type("P");
+        v.waitIdle();
+        v.tick();
+        // W asks first; Escape leaves the file alone.
+        screen.type("W");
+        v.tick();
+        screen.frame();
+        CHECK(screen.contains("Save position"));
+        screen.key(gfx::terminal::KeyEscape);
+        v.tick();
+        screen.frame();
+        stlx::Mesh still;
+        CHECK(stlx::loadStl(path, still, err) && std::fabs(still.bounds().size().z - 60) > 1);
+        CHECK(v.writeOpenFile(err));
+        CHECK(v.orientations().empty());
+        stlx::Mesh back;
+        stlx::StlInfo bi;
+        CHECK(stlx::loadStl(path, back, err, stlx::LoadOptions(), &bi));
+        CHECK(bi.format == stlx::StlFormat::Ascii);
+        CHECK(std::fabs(back.bounds().size().z - 60) < 0.05 && std::fabs(back.bounds().min.z) < 1e-4);
+        CHECK(back.triangleCount() == cone.triangleCount());
+        // A shown primitive has no file to write into.
+        v.show(t, "torus");
+        v.tick();
+        CHECK(!v.writeOpenFile(err));
+    }
     // A missing file: a notice, the model stays.
     v.open(dir + "/nope.stl");
     v.waitIdle();

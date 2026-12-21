@@ -96,7 +96,7 @@ struct AnalyzeOptions {
 MeshStats analyze(const Mesh& mesh, const AnalyzeOptions& options = AnalyzeOptions());
 // Triangle i is an overhang: it faces down more steeply than `degrees`
 // from vertical (45 = the usual printing rule) and is not on the bed
-// (its lowest corner above bedZ + tolerance).
+// (its centre above bedZ + tolerance).
 bool isOverhang(const Mesh& mesh, size_t i, float degrees, float bedZ, float tolerance);
 
 // Per triangle, the shell (connected part) it belongs to; returns the count.

@@ -559,6 +559,82 @@ static void testRender() {
     CHECK(mid.r > 2 * mid.g && mid.r > 2 * mid.b);
 }
 
+// ------------------------------------------------------ print orientation --
+
+static void testOrient() {
+    // rotationToBed sends `down` to -Z, also for straight up and down.
+    const Vec3 dirs[] = {Vec3(0, 0, -1), Vec3(0, 0, 1), Vec3(1, 0, 0), Vec3(0.3f, -0.8f, 0.52f), Vec3(-0.0001f, 0, 1)};
+    for (size_t i = 0; i < sizeof dirs / sizeof dirs[0]; ++i) {
+        Vec3 r = rotationToBed(dirs[i]).transformDirection(normalize(dirs[i]));
+        NEAR(r.z, -1, 1e-4);
+        Vec3 x = rotationToBed(dirs[i]).transformDirection(Vec3(1, 0, 0));
+        NEAR(length(x), 1, 1e-4);  // a rotation, no scaling
+    }
+    // A cone turned any way goes back onto its base: no support, the base
+    // on the bed, its height upright.
+    Mesh cone = makeCone(20, 40);
+    float base = 3.14159265f * 20 * 20;
+    cone.transform(Mat4::rotate(Vec3(1, 2, 0.5f), 117));
+    std::vector<PrintOrientation> c = findPrintOrientations(cone);
+    CHECK(!c.empty());
+    if (!c.empty()) {
+        CHECK(c[0].overhangArea < 1e-6);
+        CHECK(c[0].contactArea > base * 0.95);
+        NEAR(c[0].height, 40, 0.05);
+        Mesh m = cone;
+        orientForPrint(m, c[0]);
+        NEAR(m.bounds().min.z, 0, 1e-4);
+        NEAR(m.bounds().size().z, 40, 0.05);
+        MeshStats s = analyze(m);
+        CHECK(s.overhangArea < 1e-3);
+    }
+    // Choices are best first and at least minSeparation apart.
+    OrientOptions oo;
+    for (size_t i = 0; i + 1 < c.size(); ++i) CHECK(c[i].score <= c[i + 1].score);
+    for (size_t i = 0; i < c.size(); ++i)
+        for (size_t k = i + 1; k < c.size(); ++k) CHECK(dot(c[i].down, c[k].down) < std::cos(radians(oo.minSeparation)) + 1e-4);
+    CHECK(static_cast<int>(c.size()) <= oo.results);
+    // A cylinder stands on a cap; a box lies on its largest face.
+    Mesh cyl = makeCylinder(15, 40);
+    cyl.transform(Mat4::rotateX(90));
+    std::vector<PrintOrientation> y = findPrintOrientations(cyl);
+    CHECK(!y.empty() && std::fabs(y[0].height - 40) < 0.05 && y[0].overhangArea < 1e-6);
+    Mesh box = makeBox(Vec3(30, 40, 20));
+    box.transform(Mat4::rotateY(90));
+    std::vector<PrintOrientation> b = findPrintOrientations(box);
+    CHECK(!b.empty() && std::fabs(b[0].height - 20) < 1e-3 && std::fabs(b[0].contactArea - 1200) < 1);
+    // The score of the chosen pose agrees with the analysis of the turned mesh.
+    Mesh torus = makeTorus(20, 7);
+    torus.transform(Mat4::rotate(Vec3(1, 0, 0), 70));
+    std::vector<PrintOrientation> t = findPrintOrientations(torus);
+    CHECK(!t.empty());
+    if (!t.empty()) {
+        Mesh m = torus;
+        orientForPrint(m, t[0]);
+        MeshStats s = analyze(m);
+        NEAR(s.overhangArea / s.surfaceArea, t[0].overhangShare, 0.01);
+        NEAR(s.size.z, t[0].height, 1e-3);
+        NEAR(s.size.z, 14, 0.1);  // lying flat
+        PrintOrientation again = evaluatePrintOrientation(m, Vec3(0, 0, -1));
+        NEAR(again.overhangShare, t[0].overhangShare, 0.01);
+        NEAR(again.height, t[0].height, 1e-3);
+    }
+    // Same answer on one thread and many; nothing for an empty mesh.
+    OrientOptions one, many;
+    one.threads = 1;
+    many.threads = 7;
+    std::vector<PrintOrientation> a1 = findPrintOrientations(torus, one), a7 = findPrintOrientations(torus, many);
+    CHECK(a1.size() == a7.size());
+    for (size_t i = 0; i < a1.size() && i < a7.size(); ++i) CHECK(a1[i].score == a7[i].score);
+    CHECK(findPrintOrientations(Mesh()).empty());
+    // Over 200 000 triangles: sampled first, still the right answer.
+    Mesh big = makeCylinder(15, 40, 120000);
+    big.transform(Mat4::rotateY(90));
+    CHECK(big.triangleCount() > 200000);
+    std::vector<PrintOrientation> g = findPrintOrientations(big);
+    CHECK(!g.empty() && std::fabs(g[0].height - 40) < 0.1 && g[0].overhangArea < 1e-3);
+}
+
 // ------------------------------------------------------------ real models --
 
 static void testModels(const char* dir) {
@@ -590,6 +666,8 @@ static void testModels(const char* dir) {
         RenderOptions o;
         r.render(m, cam, o, fb);
         CHECK(countModel(fb) > 1000);
+        std::vector<PrintOrientation> po = findPrintOrientations(m);
+        CHECK(!po.empty() && po[0].score <= evaluatePrintOrientation(m, Vec3(0, 0, -1)).score + 1e-9);
         std::printf("  %-60s %9zu triangles  %-28s render %.0f ms\n", n.c_str(), s.triangles, s.verdict().c_str(),
                     r.stats().milliseconds);
     }
@@ -605,6 +683,7 @@ int main() {
     testAnalysis();
     testCamera();
     testRender();
+    testOrient();
     if (const char* dir = std::getenv("STLX_MODELS")) testModels(dir);
     std::printf("test-core: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

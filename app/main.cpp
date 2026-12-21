@@ -36,7 +36,7 @@ void usage() {
         "  --print              draw the model into the terminal and exit\n"
         "  --png FILE           render a PNG and exit\n"
         "  --info               print the model's analysis and exit\n"
-        "  --save FILE          write the mesh as STL (after --repair / --up / --bed) and exit\n"
+        "  --save FILE          write the mesh as STL (after --repair / --up / --bed / --orient) and exit\n"
         "  --ascii              --save writes ASCII STL (default binary)\n"
         "  --size WxH           --print: cells (default: the terminal); --png: pixels (default 1600x1200)\n"
         "\n"
@@ -45,6 +45,8 @@ void usage() {
         "  --up z|y|x           the model's up axis (default z, the STL convention)\n"
         "  --repair             weld, remove degenerate triangles, orient outward\n"
         "  --bed                centre it and put it on the bed (z = 0)\n"
+        "  --orient             turn it to the best print orientation (least support) and put it on the bed;\n"
+        "                       with --info, lists the best choices\n"
         "\n"
         "Look:\n"
         "  --mode M             shaded flat shaded-wire hidden-line wireframe points xray\n"
@@ -80,7 +82,7 @@ int main(int argc, char** argv) {
     gfx::ui::PixelMode pixels = gfx::ui::PixelMode::Quadrants;
     stlx::View view = stlx::View::Iso;
     std::string file, png, save, generate, theme;
-    bool print = false, info = false, ascii = false, repair = false, bed = false, use256 = false;
+    bool print = false, info = false, ascii = false, repair = false, bed = false, orient = false, use256 = false;
     int sw = 0, sh = 0;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -96,6 +98,7 @@ int main(int argc, char** argv) {
         else if (a == "--ascii") ascii = true;
         else if (a == "--repair") repair = true;
         else if (a == "--bed") bed = true;
+        else if (a == "--orient") orient = true;
         else if (a == "--256") use256 = true;
         else if (a == "--ortho") st.ortho = true;
         else if (a == "--edges") st.edges = true;
@@ -212,6 +215,18 @@ int main(int argc, char** argv) {
             std::fprintf(stderr, "repair: %s\n", r.summary().c_str());
         }
         if (bed) mesh.placeOnBed();
+        std::vector<stlx::PrintOrientation> choices;
+        if (orient) {
+            stlx::OrientOptions oo;
+            oo.overhangDegrees = static_cast<float>(st.overhang);
+            choices = stlx::findPrintOrientations(mesh, oo);
+            if (!choices.empty()) {
+                stlx::orientForPrint(mesh, choices[0]);
+                if (!info)
+                    std::fprintf(stderr, "orient: support %.1f %%, on the bed %.2f, height %.2f\n", choices[0].overhangShare * 100,
+                                 choices[0].contactArea, choices[0].height);
+            }
+        }
         if (info) {
             stlx::AnalyzeOptions ao;
             ao.overhangDegrees = static_cast<float>(st.overhang);
@@ -237,6 +252,11 @@ int main(int argc, char** argv) {
                         s.surfaceArea > 0 ? s.overhangArea / s.surfaceArea * 100 : 0.0, s.overhangDegrees);
             if (fi.skipped) std::printf("skipped        %zu facets with NaN / infinite corners\n", fi.skipped);
             if (fi.degenerate) std::printf("dropped        %zu zero-area facets\n", fi.degenerate);
+            for (size_t k = 0; k < choices.size(); ++k)
+                std::printf("%s%zu: down (%+.3f, %+.3f, %+.3f), support %.1f %% (volume %.1f), on the bed %.2f, height %.2f%s\n",
+                            k ? "               " : "print choices  ", k + 1, choices[k].down.x, choices[k].down.y,
+                            choices[k].down.z, choices[k].overhangShare * 100, choices[k].supportVolume, choices[k].contactArea,
+                            choices[k].height, k ? "" : "  (applied)");
         }
         if (!save.empty()) {
             if (!stlx::saveStl(save, mesh, ascii ? stlx::StlFormat::Ascii : stlx::StlFormat::Binary, error)) {
