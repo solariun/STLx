@@ -16,6 +16,6 @@
 #include "render.h"
 #include "stl_io.h"
 
-#define STLX_VERSION "1.1.0"
+#define STLX_VERSION "1.1.1"
 
 #endif

@@ -69,7 +69,7 @@ bin/stlview dragon.stl        # open a file, browsing its folder
 ```
 
 **Mouse:** left drag orbits, right drag (or Shift + drag) pans, the wheel zooms. A click picks a triangle and a
-double click makes the clicked point the centre of rotation. Splitters between panels can be dragged, and so can
+double click makes the clicked point the centre of rotation. The side panels start narrow so the model fills most of the screen; F2 hides the browser, F3 the side panel, F11 both, and the bars between panels can be dragged, and so can
 the sliders in the settings.
 
 **Keys:** each key is also in the menus, and `?` or F1 shows them all.

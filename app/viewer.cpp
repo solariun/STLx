@@ -96,14 +96,18 @@ Viewer::Viewer(const Settings& settings)
     app_.setTheme(gfx::theme(themeNames_[s_.theme]));
     app_.mouseMotion = false;
 
-    leftSplit_.fraction = 0.2;
-    leftSplit_.minFirst = 16;
+    // Narrow side panels, the most room for the model: the browser takes
+    // 13 % of the width and the information / settings column 15 % of the
+    // rest, each at least wide enough to read (20 and 28 cells).
+    leftSplit_.fraction = 0.13;
+    leftSplit_.minFirst = 20;
     leftSplit_.minSecond = 30;
-    rightSplit_.fraction = 0.72;
+    rightSplit_.fraction = 0.85;
     rightSplit_.minFirst = 30;
     rightSplit_.minSecond = 28;
-    panelSplit_.fraction = 0.42;
-    panelSplit_.minFirst = 5;
+    // Information on top just tall enough for its rows, settings below.
+    panelSplit_.fraction = 0.25;
+    panelSplit_.minFirst = 18;
     panelSplit_.minSecond = 6;
 
     browserHeader_.setAttrs(Dim);

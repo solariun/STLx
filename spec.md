@@ -1,4 +1,4 @@
-# STLx — Specification (SDD), v1.1.0
+# STLx — Specification (SDD), v1.1.1
 
 **What it is.** STLx is a C++11 library with no dependencies that loads, checks, repairs and renders STL meshes,
 plus **stlview**, a full terminal application built on it and on [Graphicx](https://github.com/solariun/Graphicx):
@@ -22,6 +22,7 @@ the code disagree, the disagreement is a defect to be resolved here first.
 
 | Date | Change |
 |---|---|
+| 2026-12-21 | **v1.1.1.** Asked by Gustavo, with a picture of narrow panels: "make the left and right panel like that, small for maximum visualization". Default widths: browser 13 % (min 20 cells), side column 15 % of the rest (min 28), information 25 % of the side (min 18 rows). Screenshots regenerated. |
 | 2026-12-21 | **v1.1.0.** Asked by Gustavo: "add the option for wireframe as well" and "use Quadrant as the default pixels". `RenderOptions::showWireframe` and `wireOpacity` draw every triangle edge over any render mode (depth-tested in edgeColor; see-through and depth-cued in X-ray and points, where no surface hides them); `w` key, Render menu item, Wire toolbar button, Settings › Scene check and opacity slider, `--wire`. Edge drawing is faster: vertex screen positions are computed once per frame and each band skips the edges outside its rows (wireframe of the 2.15 M-triangle warrior at 640 × 480: 412 → 264 ms). Quadrants (2 × 2 per cell) is now the default pixel mode of the viewer and `--print`. New screenshot `torus-wire.png`. |
 | 2026-12-21 | **v1.0.0.** Asked by Gustavo: "create another repo, using our Graphics … a terminal based and full featured and rich experience for rendering STL files … All core functionalities and items must be written as a lib on its own, so it can be reused by anyone"; during the work: Graphicx as a submodule with `git submodule sync` / `update --init --recursive` on every `make`; the three (later five) models in `../STL` as test cases; "add color to the STL rendering"; "a browser at the left side so we can see all the STL only files down the directory"; "all the controls for better experience, full featured"; screenshots in the README. Core: `math.h`, `mesh.h`, `stl_io.h`, `analysis.h`, `primitives.h`, `camera.h`, `render.h`, `stlx.h`. Adapter: `stlx/gfx/gfx.h` (`toImage`, `printMesh`, `MeshView`). App: `app/browser.*`, `app/viewer.*`, `app/main.cpp`. Tests `tests/test_core.cpp`, `tests/test_view.cpp`; examples `render-ppm`, `analyze`, `print`, `viewer`; `tools/screenshots.sh`; `models/` (six generated shapes). Defects found by the tests and fixed before the first commit: upper-case `SOLID` files were taken for binary; a file holding only `solid` was accepted; lines drew slightly different pixels depending on how rows were shared between threads (now clipped to the screen, not the band); the help text opened scrolled to its end; UBSan found float-to-int overflows in pixel bounds of geometry next to the eye (now clamped first). |
 
@@ -211,7 +212,7 @@ the selected file opens it; Backspace browses the parent folder; `.` rescans; `n
 ## 7. The viewer, as built
 
 Layout: `column(menu fit, split(browser | split(view | split(info / settings))), status 1)`; the panes collapse
-with `showIf`, the splitters keep their fractions (browser 20 %, view 72 % of the rest, info 42 % of the side).
+with `showIf`, the splitters keep their fractions. The side panels start narrow so the model gets most of the screen: the browser 13 % of the width (at least 20 cells), the information / settings column 15 % of the rest (at least 28 cells), the information panel 25 % of that column (at least 18 rows, its full list); at 250 columns that is 32 + 32 cells around a 186-cell view, at 120 columns 20 + 28 around 72. Dragging a bar changes them for the session.
 
 Keys (each is also a menu item; `?` / F1 lists them): **File** Ctrl+O open path, F2 browser, n / N next / previous,
 F5 reload, s export PNG, S save screen, Ctrl+S save STL (a name ending `.ascii.stl` writes ASCII), q quit. **View**
