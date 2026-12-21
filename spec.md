@@ -16,7 +16,7 @@ verified:** a Linux build (P1); a real terminal session by a person (the screens
 This file is normative: a change of behaviour, API, file layout or tests is written here first. Where this file and
 the code disagree, the disagreement is a defect to be resolved here first.
 
-**Repository:** github.com/solariun/STLx (not yet created, P6). **Author:** Gustavo Campos. **License:** MIT (D2).
+**Repository:** github.com/solariun/STLx (public). **Author:** Gustavo Campos. **License:** MIT (D2).
 
 ### Changelog
 
@@ -247,6 +247,7 @@ error), 2 (usage).
 | E1 | `make test` | test-core 277 checks, test-view 66 checks, 0 failed (2026-12-21). Covers: math and inverse; all primitives watertight, consistent, outward, single-shell, with exact box volume / area / Euler / genus and sphere / torus volumes within 1–2 %; binary and ASCII round trips (welding restored, volumes equal); "solid" headers on binary files; VisCAM and Materialise colours and colour round trip; upper-case and multi-solid ASCII; oversize counts, truncation, NaN / ∞, limits, degenerate facets, quads, missing numbers; 200 rounds of random bytes; holes, shells, flips fixed, inside-out fixed, mirror transform, welding a jittered soup, overhang area, corner normals, slicing, simplification, edge lists, edits; camera views, framing (every corner inside, both projections), rays, zoom, pitch clamp; renderer coverage, lighting, picking, projection, culling, cut (40–60 % left), identical output on 1 and 7 threads, every mode × colour mode, names, materials, empty mesh, zero framebuffer, camera inside the model, PPM, downsampling, file colours. Interface: printing in two pixel and colour modes, pixel geometry, MeshView render / pick / drag / wheel / keys / offscreen picture / two-click measure; the browser (hidden folders, folders without STL, case, neighbours); the viewer: load in the background, panels and menu shown, verdict, keys for mode, colour, pixels, material, grid, views, next file, model-only toggle, help open / close, cut and its position, up axis (axes swapped), place on bed, repair, a shown primitive, a missing file, every non-file action run, tiny terminals. |
 | E2 | `STLX_MODELS=../STL ./bin/test-core`, Apple M-series, 8 threads | All five Meshy AI models load, analyse and render (320 × 200): Obsidian King 816 923 triangles (92 ms), Black Purple Scale Dragon 1 160 635 (126 ms), Violet Wraith 1 386 700 (175 ms), The One Ring 1 494 851 (164 ms), Water Breathing Warrior 2 152 719 (208 ms). Loading + analysis in stlview: 0.24–0.36 s for the 39–55 MB files, 0.6–0.7 s for the 103 MB one. None of the five is watertight (3–45 open edges; some non-manifold), which the verdict reports. |
 | E3 | Both test programs built with `-fsanitize=address,undefined` | 277 + 66 checks pass with no report (2026-12-21). The first run found float-to-int overflows in the pixel bounds of lines and triangles very close to the eye; pixel bounds are now clamped in float before conversion (`floorPx` / `ceilPx`). |
+| E5 | `git clone --recursive https://github.com/solariun/STLx.git && make && make test` | Builds, 343 checks pass (2026-12-21). |
 | E4 | `make screenshots` | Ten pictures in `docs/img/`, each what stlview drew in a 100–160 column pseudo-terminal (gfx-snap). |
 
 ## 10. Open problems
@@ -258,7 +259,6 @@ error), 2 (usage).
 | P3 | Picking on the proxy (while moving) reports the position but not the triangle index. |
 | P4 | No OBJ / 3MF / PLY input. STL only, by design for v1. |
 | P5 | Ambient occlusion and outlines are tuned on the model radius; very thin or very deep scenes may want their own controls in the form. |
-| P6 | The GitHub repository does not exist yet; the submodule URL points at the public Graphicx. |
 
 ## 11. Glossary
 
