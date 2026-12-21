@@ -108,6 +108,9 @@ bool sameOptions(const RenderOptions& a, const RenderOptions& b) {
            a.wireOpacity == b.wireOpacity && a.showGrid == b.showGrid && a.showShadow == b.showShadow &&
            a.showBounds == b.showBounds && a.showAxes == b.showAxes && a.clip == b.clip && a.clipAxis == b.clipAxis &&
            a.clipPosition == b.clipPosition && a.clipFlip == b.clipFlip && a.overhangAngle == b.overhangAngle &&
+           a.layerPreview == b.layerPreview && a.layerHeight == b.layerHeight && a.layerZ == b.layerZ &&
+           sameColor(a.layerColor, b.layerColor) && a.showObjects == b.showObjects &&
+           sameColor(a.groupColor, b.groupColor) && a.maxObjectBoxes == b.maxObjectBoxes &&
            sameColor(a.background, b.background) && sameColor(a.background2, b.background2) &&
            sameColor(a.edgeColor, b.edgeColor) && sameColor(a.gridColor, b.gridColor) &&
            sameColor(a.highlightColor, b.highlightColor) && a.highlight == b.highlight && a.threads == b.threads;

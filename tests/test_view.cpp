@@ -356,9 +356,23 @@ static void testViewer(const std::string& dir) {
         v.trigger("slice.up");
         v.tick();
         CHECK(v.layer().index == 2 && v.view().options.layerZ > z1);
+        screen.frame();
+        std::string low = screen.text();
         v.trigger("slice.last");
         v.tick();
         CHECK(v.layer().index == n);
+        screen.frame();
+        CHECK(screen.text() != low);  // the picture follows the layer (MeshView redraws)
+        v.trigger("slice.first");
+        v.tick();
+        screen.frame();
+        std::string first = screen.text();
+        v.trigger("slice.up10");
+        v.tick();
+        screen.frame();
+        CHECK(screen.text() != first);
+        v.trigger("slice.last");
+        v.tick();
         // A layer asked for by number (as --layer does).
         v.settings().layer = 7;
         v.tick();
