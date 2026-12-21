@@ -3,7 +3,7 @@
 A terminal 3D viewer for STL files, and the C++11 library behind it.
 
 **stlview** has a browser on the left that lists every STL file below a folder. Next to it is an interactive 3D
-view: drag with the mouse to orbit, pan and zoom. It offers seven render modes, eight colour modes, fourteen
+view: drag with the mouse to orbit, pan and zoom. It offers seven render modes, a wireframe overlay for any of them, eight colour modes, fourteen
 materials, four light setups and five ways of drawing pixels in a terminal. A side panel shows the model's checks
 and settings: whether it is watertight, its volume and shells, overhangs, cut views, measurements and repair.
 Every function has a key and a menu item. Large models stay smooth: the five test models have 0.8 to 2.2 million
@@ -20,7 +20,8 @@ checks, repairs and renders meshes into a plain RGB framebuffer. **libstlx-gfx**
 | ![height colormap](docs/img/king-height.png) Height colour mode, turbo colormap, quadrant pixels | ![gold material](docs/img/warrior-gold.png) Gold material, dramatic lights |
 | ![normals in braille](docs/img/ring-normals.png) Normals colour mode, braille pixels | ![x-ray](docs/img/wraith-xray.png) X-ray mode |
 | ![hidden line](docs/img/king-hidden.png) Hidden-line mode in braille | ![gear with edges](docs/img/gear-overhang.png) Built-in gear, steel material, feature edges |
-| ![menus](docs/img/menu.png) The Colour menu | ![help](docs/img/help.png) Help, listing every key |
+| ![wireframe overlay](docs/img/torus-wire.png) Wireframe overlay (`w`) on the shaded view | ![menus](docs/img/menu.png) The Colour menu |
+| ![help](docs/img/help.png) Help, listing every key | |
 
 `stlview --print` writes the picture into the terminal as text, for scripts and SSH sessions:
 
@@ -77,13 +78,14 @@ the sliders in the settings.
 |---|---|
 | **File** | Ctrl+O open · F2 browser · n / N next / previous file · F5 reload · s PNG of the view (1920 × 1080) · S PNG of the screen · Ctrl+S save STL · q quit |
 | **View** | 1–8 front, back, left, right, top, bottom, iso, iso back · f fit · r reset · v orthographic · a turntable · + / − zoom · arrows orbit · Shift+arrows pan · [ ] roll · F3 side panel · F11 model only · \` statistics |
-| **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
+| **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · w wireframe overlay · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
 | **Colour** | c / C colour mode · k / K material · j colormap · t theme |
 | **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour |
 
 **Render modes:** shaded, flat, shaded + wire, hidden line, wireframe, points, x-ray.
 **Colour modes:** material, file colours, normals, height, depth, slope, shells, overhang.
-**Pixel modes:** half blocks, quadrants, braille, dots, ASCII.
+**Wireframe overlay:** `w`, the Wire button or Settings › Scene draws every triangle edge over any render mode, with its own opacity slider.
+**Pixel modes:** quadrants (the default), half blocks, braille, dots, ASCII.
 
 Loading and repairs run in the background, so the interface keeps responding while a 100 MB file loads.
 
@@ -107,7 +109,7 @@ stlview --generate torus --print --size 80x30 --color normals
 
 Options: `--print`, `--png FILE`, `--info`, `--save FILE` (with `--ascii`), `--size`, `--generate box|sphere|cylinder|cone|torus|gear`,
 `--up z|y|x`, `--repair`, `--bed`, `--mode`, `--color`, `--material`, `--colormap`, `--light`, `--pixels`,
-`--view`, `--theme`, `--ortho`, `--edges`, `--bounds`, `--axes`, `--no-grid`, `--no-shadow`, `--no-ao`,
+`--view`, `--theme`, `--ortho`, `--wire`, `--edges`, `--bounds`, `--axes`, `--no-grid`, `--no-shadow`, `--no-ao`,
 `--no-outline`, `--256`, `--no-browser`, `--no-panel`. Run `stlview --help` for the details.
 
 ## Using the library

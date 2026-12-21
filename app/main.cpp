@@ -52,10 +52,11 @@ void usage() {
         "  --material NAME      clay white orange red gray steel gold copper jade obsidian ivory blue purple amber\n"
         "  --colormap NAME      turbo viridis magma ocean heat gray\n"
         "  --light RIG          studio headlight top dramatic\n"
-        "  --pixels P           blocks quadrants braille ascii dots\n"
+        "  --pixels P           quadrants (default) blocks braille ascii dots\n"
         "  --view V             front back left right top bottom iso iso-back\n"
         "  --theme NAME         Graphicx theme (amber blue cyan green lime mono rose violet ...)\n"
         "  --ortho              orthographic projection\n"
+        "  --wire               wireframe over any --mode (the mesh edges)\n"
         "  --edges --bounds --axes --no-grid --no-shadow --no-ao --no-outline\n"
         "  --256                --print with 256 colours (default truecolor)\n"
         "  --no-browser --no-panel   start with the side panes hidden\n"
@@ -76,7 +77,7 @@ int indexOf(const char* (&names)[N], const std::string& s) {
 int main(int argc, char** argv) {
     stlview::Settings st;
     stlx::RenderOptions ro;
-    gfx::ui::PixelMode pixels = gfx::ui::PixelMode::HalfBlocks;
+    gfx::ui::PixelMode pixels = gfx::ui::PixelMode::Quadrants;
     stlx::View view = stlx::View::Iso;
     std::string file, png, save, generate, theme;
     bool print = false, info = false, ascii = false, repair = false, bed = false, use256 = false;
@@ -98,6 +99,7 @@ int main(int argc, char** argv) {
         else if (a == "--256") use256 = true;
         else if (a == "--ortho") st.ortho = true;
         else if (a == "--edges") st.edges = true;
+        else if (a == "--wire") st.wire = true;
         else if (a == "--bounds") st.bounds = true;
         else if (a == "--axes") st.axes = true;
         else if (a == "--no-grid") st.grid = false;
@@ -249,6 +251,8 @@ int main(int argc, char** argv) {
         ro.lights = static_cast<stlx::LightRig>(st.lights);
         ro.material = stlx::materials()[st.material];
         ro.showEdges = st.edges;
+        ro.showWireframe = st.wire;
+        ro.wireOpacity = static_cast<float>(st.wireOpacity);
         ro.showBounds = st.bounds;
         ro.showAxes = st.axes;
         ro.showGrid = st.grid;

@@ -464,6 +464,34 @@ static void testRender() {
     r2.render(g, gc, many, b);
     CHECK(a.colors() == b.colors());
     CHECK(r2.stats().threads == 7);
+    // The wireframe overlay: same on any thread count, changes the picture
+    // in every mode, and draws nothing new where it is off.
+    {
+        RenderOptions w1 = one, w7 = many;
+        w1.showWireframe = w7.showWireframe = true;
+        Framebuffer wa(200, 150), wb(200, 150);
+        r1.render(g, gc, w1, wa);
+        r2.render(g, gc, w7, wb);
+        CHECK(wa.colors() == wb.colors());
+        CHECK(wa.colors() != a.colors());
+        for (int mode = 0; mode < 7; ++mode) {
+            RenderOptions off = o, on = o;
+            off.mode = on.mode = static_cast<RenderMode>(mode);
+            on.showWireframe = true;
+            Framebuffer f0(120, 90), f1(120, 90);
+            r1.render(g, gc, off, f0);
+            r1.render(g, gc, on, f1);
+            bool wiredMode = mode == static_cast<int>(RenderMode::Wireframe) || mode == static_cast<int>(RenderMode::ShadedWire);
+            CHECK((f0.colors() == f1.colors()) == wiredMode);
+        }
+        RenderOptions faint = w1, strong = w1;
+        faint.wireOpacity = 0.1f;
+        strong.wireOpacity = 1.0f;
+        Framebuffer f2(200, 150), f3(200, 150);
+        r1.render(g, gc, faint, f2);
+        r1.render(g, gc, strong, f3);
+        CHECK(f2.colors() != f3.colors());
+    }
     // Every mode, colour mode, colormap and light renders something.
     for (int mode = 0; mode < 7; ++mode)
         for (int cm = 0; cm < 8; ++cm) {

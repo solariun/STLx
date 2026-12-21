@@ -104,7 +104,8 @@ bool sameOptions(const RenderOptions& a, const RenderOptions& b) {
            a.lightIntensity == b.lightIntensity && a.exposure == b.exposure && a.pixelAspect == b.pixelAspect &&
            a.creaseAngle == b.creaseAngle && a.featureAngle == b.featureAngle && a.cullBackFaces == b.cullBackFaces &&
            a.ambientOcclusion == b.ambientOcclusion && a.aoStrength == b.aoStrength && a.outline == b.outline &&
-           a.showEdges == b.showEdges && a.showGrid == b.showGrid && a.showShadow == b.showShadow &&
+           a.showEdges == b.showEdges && a.showWireframe == b.showWireframe &&
+           a.wireOpacity == b.wireOpacity && a.showGrid == b.showGrid && a.showShadow == b.showShadow &&
            a.showBounds == b.showBounds && a.showAxes == b.showAxes && a.clip == b.clip && a.clipAxis == b.clipAxis &&
            a.clipPosition == b.clipPosition && a.clipFlip == b.clipFlip && a.overhangAngle == b.overhangAngle &&
            sameColor(a.background, b.background) && sameColor(a.background2, b.background2) &&

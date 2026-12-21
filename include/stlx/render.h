@@ -124,6 +124,11 @@ struct RenderOptions {
     float aoStrength;       // 0..1 (default 0.6)
     bool outline;           // dark contours where depth jumps (default on)
     bool showEdges;         // feature edges over shaded modes
+    // Every triangle edge drawn over any render mode (the Wireframe and
+    // Shaded + wire modes always draw them), depth-tested, in edgeColor at
+    // wireOpacity; open edges in red.
+    bool showWireframe;
+    float wireOpacity;      // 0..1 (default 0.55)
     bool showGrid;          // a floor grid under the model
     bool showShadow;        // the model's shadow straight down on the floor
     bool showBounds;        // bounding box

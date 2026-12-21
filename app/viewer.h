@@ -41,9 +41,9 @@ namespace stlview {
 struct Settings {
     Settings();
     int mode, color, material, colormap, lights, pixels, clipAxis, up, theme;
-    double lightIntensity, exposure, crease, feature, overhang, clipPos, aoStrength, fov, rotateSpeed;
+    double lightIntensity, exposure, crease, feature, overhang, clipPos, aoStrength, fov, rotateSpeed, wireOpacity;
     int supersample;
-    bool ao, outline, edges, grid, shadow, bounds, axes, gizmo, cull, clip, clipFlip, ortho, autoRotate, stats;
+    bool ao, outline, edges, wire, grid, shadow, bounds, axes, gizmo, cull, clip, clipFlip, ortho, autoRotate, stats;
     bool showBrowser, showPanel;
 };
 

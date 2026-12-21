@@ -62,9 +62,9 @@ stlx::Mat4 upRotation(int up) {
 }  // namespace
 
 Settings::Settings()
-    : mode(0), color(0), material(0), colormap(0), lights(0), pixels(0), clipAxis(2), up(0), theme(-1), lightIntensity(1),
-      exposure(1), crease(40), feature(30), overhang(45), clipPos(0.5), aoStrength(0.6), fov(35), rotateSpeed(25),
-      supersample(2), ao(true), outline(true), edges(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
+    : mode(0), color(0), material(0), colormap(0), lights(0), pixels(1), clipAxis(2), up(0), theme(-1), lightIntensity(1),
+      exposure(1), crease(40), feature(30), overhang(45), clipPos(0.5), aoStrength(0.6), fov(35), rotateSpeed(25), wireOpacity(0.55),
+      supersample(2), ao(true), outline(true), edges(false), wire(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
       cull(false), clip(false), clipFlip(false), ortho(false), autoRotate(false), stats(false), showBrowser(true),
       showPanel(true) {}
 
@@ -241,6 +241,7 @@ void Viewer::buildActions() {
     a.add("render.ao", "Ambient occlusion", [this]() { s_.ao = !s_.ao; }).key('o').checked([this]() { return s_.ao; }).group("Render");
     a.add("render.outline", "Outlines", [this]() { s_.outline = !s_.outline; }).key('u').checked([this]() { return s_.outline; }).group("Render");
     a.add("render.edges", "Feature edges", [this]() { s_.edges = !s_.edges; }).key('e').checked([this]() { return s_.edges; }).group("Render");
+    a.add("render.wire", "Wireframe overlay", [this]() { s_.wire = !s_.wire; }).key('w').checked([this]() { return s_.wire; }).group("Render");
     a.add("render.grid", "Floor grid", [this]() { s_.grid = !s_.grid; }).key('g').checked([this]() { return s_.grid; }).group("Render");
     a.add("render.shadow", "Floor shadow", [this]() { s_.shadow = !s_.shadow; }).key('h').checked([this]() { return s_.shadow; }).group("Render");
     a.add("render.bounds", "Bounding box", [this]() { s_.bounds = !s_.bounds; }).key('b').checked([this]() { return s_.bounds; }).group("Render");
@@ -310,7 +311,7 @@ void Viewer::buildActions() {
                         "view.rotate", "-", "view.panel", "view.zen", "view.stats"});
     menu_.menu("Render", {"render.shaded", "render.flat", "render.shaded-wire", "render.hidden-line", "render.wireframe",
                           "render.points", "render.xray", "-", "render.pixels", "render.quality", "render.light",
-                          "render.brighter", "render.darker", "-", "render.ao", "render.outline", "render.edges",
+                          "render.brighter", "render.darker", "-", "render.ao", "render.outline", "render.edges", "render.wire",
                           "render.grid", "render.shadow", "render.bounds", "render.axes", "render.gizmo", "render.cull"});
     menu_.menu("Color", {"color.material", "color.file-colors", "color.normals", "color.height", "color.depth", "color.slope",
                          "color.shells", "color.overhang", "-", "material.next", "material.prev", "colormap.next",
@@ -320,6 +321,7 @@ void Viewer::buildActions() {
     menu_.menu("Help", {"help.keys", "help.about"});
     menu_.action("view.fit", "Fit");
     menu_.action("render.next", "Mode");
+    menu_.action("render.wire", "Wire");
     menu_.action("color.next", "Colour");
     menu_.action("material.next", "Material");
     menu_.action("view.rotate", "Spin");
@@ -358,6 +360,8 @@ void Viewer::buildSettingsForm() {
     form_.check("Shadow", &s_.shadow);
     form_.check("Bounding box", &s_.bounds);
     form_.check("World axes", &s_.axes);
+    form_.check("Wireframe", &s_.wire);
+    form_.slider("Wire opacity", 0.05, 1.0, &s_.wireOpacity, 0.05);
     form_.check("Edges", &s_.edges);
     form_.slider("Edge angle", 5.0, 90.0, &s_.feature, 1.0);
     form_.check("Cull backs", &s_.cull);
@@ -685,6 +689,8 @@ void Viewer::sync() {
     o.aoStrength = static_cast<float>(s_.aoStrength);
     o.outline = s_.outline;
     o.showEdges = s_.edges;
+    o.showWireframe = s_.wire;
+    o.wireOpacity = static_cast<float>(s_.wireOpacity);
     o.showGrid = s_.grid;
     o.showShadow = s_.shadow;
     o.showBounds = s_.bounds;

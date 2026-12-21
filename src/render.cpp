@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstdio>
 #include <cstring>
 #include <thread>
@@ -174,7 +175,8 @@ bool findMaterial(const std::string& name, Material& out) {
 RenderOptions::RenderOptions()
     : mode(RenderMode::Shaded), colorMode(ColorMode::Material), colormap(Colormap::Turbo), lights(LightRig::Studio),
       lightIntensity(1), exposure(1), pixelAspect(1), creaseAngle(40), featureAngle(30), cullBackFaces(false),
-      ambientOcclusion(true), aoStrength(0.6f), outline(true), showEdges(false), showGrid(true), showShadow(true),
+      ambientOcclusion(true), aoStrength(0.6f), outline(true), showEdges(false), showWireframe(false),
+      wireOpacity(0.55f), showGrid(true), showShadow(true),
       showBounds(false), showAxes(false), clip(false), clipAxis(0), clipPosition(0.5f), clipFlip(false),
       overhangAngle(45), background(hexColor(0x2A2F3A)), background2(hexColor(0x0E1014)), edgeColor(hexColor(0x101014)),
       gridColor(hexColor(0x6A7080)), highlightColor(hexColor(0xFFD000)), highlight(-1), threads(0) {
@@ -384,6 +386,7 @@ struct Renderer::Impl {
     bool ortho;
     float zn, zf;
     std::vector<Vec4> clip;
+    std::vector<float> sx, sy;  // screen position per vertex (sy NaN: behind the near plane), for edges
     std::vector<float> ao;
     std::vector<unsigned char> shadow;
     std::vector<float> glow;
@@ -532,7 +535,10 @@ struct Renderer::Impl {
 
     // ---- a line in rows y0..y1; alpha < 1 blends; depthTest against the G-buffer
     void line(Framebuffer& fb, const Vec3& wa, const Vec3& wb, Color col, float alpha, bool depthTest, int y0, int y1) {
-        Vec4 a = vp * Vec4(wa, 1), b = vp * Vec4(wb, 1);
+        lineClip(fb, vp * Vec4(wa, 1), vp * Vec4(wb, 1), col, alpha, depthTest, y0, y1);
+    }
+    // The same from clip-space ends (mesh vertices are transformed already).
+    void lineClip(Framebuffer& fb, Vec4 a, Vec4 b, Color col, float alpha, bool depthTest, int y0, int y1) {
         float da = a.z + a.w, db = b.z + b.w;
         if (da < 0 && db < 0) return;
         if (da < 0) a = lerp(a, b, da / (da - db));
@@ -1004,7 +1010,7 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
     }
     // Mesh edges.
     std::vector<std::uint32_t> edgeIdx;
-    bool allEdges = o.mode == RenderMode::Wireframe || o.mode == RenderMode::ShadedWire;
+    bool allEdges = o.mode == RenderMode::Wireframe || o.mode == RenderMode::ShadedWire || o.showWireframe;
     bool hidden = o.mode == RenderMode::HiddenLine;
     if (mesh.triangleCount() && (allEdges || hidden || (o.showEdges && faces && o.mode != RenderMode::Points))) {
         const EdgeList& el = I.edgeList(mesh);
@@ -1099,7 +1105,29 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
         const Mesh* mp = &mesh;
         const RenderOptions* op = &o;
         bool drawAll = allEdges && mesh.triangleCount();
-        bool wire = o.mode == RenderMode::Wireframe;
+        // Wireframe look (see-through, depth-cued material colour) in the
+        // Wireframe mode, and for the overlay where no surface is drawn.
+        bool wire = o.mode == RenderMode::Wireframe ||
+                    (o.showWireframe && (o.mode == RenderMode::XRay || o.mode == RenderMode::Points));
+        if (drawAll) {
+            // Screen positions once, so each band skips the edges outside
+            // its rows without transforming them again.
+            I.sx.resize(mesh.vertexCount());
+            I.sy.resize(mesh.vertexCount());
+            chunks(mesh.vertexCount(), threads, [ip](size_t a, size_t b) {
+                for (size_t i = a; i < b; ++i) {
+                    const Vec4& c = ip->clip[i];
+                    float x, y, z;
+                    if (c.z >= -c.w && ip->toScreen(c, x, y, z)) {
+                        ip->sx[i] = x;
+                        ip->sy[i] = y;
+                    } else {
+                        ip->sx[i] = 0;
+                        ip->sy[i] = std::numeric_limits<float>::quiet_NaN();
+                    }
+                }
+            });
+        }
         const EdgeList* el = (drawAll || !edgeIdx.empty()) ? &I.edgeList(mesh) : 0;
         bands(H, threads, [ip, fp, lp, ep, mp, op, drawAll, wire, el, points](int y0, int y1) {
             const std::vector<L>& ls = *lp;
@@ -1113,16 +1141,28 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
                 Color base = o.colorMode == ColorMode::Material ? o.material.base : hexColor(0x60C0FF);
                 float span = ip->modelFar - ip->modelNear;
                 if (drawAll) {
+                    const float* SX = &ip->sx[0];
+                    const float* SY = &ip->sy[0];
+                    float lo = static_cast<float>(y0 - 2), hi = static_cast<float>(y1 + 2), right = ip->W + 2.0f;
                     for (size_t i = 0; i < E.size(); ++i) {
+                        // Both ends in front of the eye and on one side of
+                        // this band (or of the screen): nothing to draw here.
+                        float ya = SY[E[i].v0], yb = SY[E[i].v1];
+                        if (ya == ya && yb == yb) {
+                            if ((ya < lo && yb < lo) || (ya > hi && yb > hi)) continue;
+                            float xa = SX[E[i].v0], xb = SX[E[i].v1];
+                            if ((xa < -2 && xb < -2) || (xa > right && xb > right)) continue;
+                        }
                         const Vec3& a = m.vertices[E[i].v0];
                         const Vec3& b = m.vertices[E[i].v1];
                         if (wire) {
                             float d = dot((a + b) * 0.5f - ip->eye, ip->fwd);
                             float t = clampf((d - ip->modelNear) / span, 0, 1);
                             Color c = E[i].faces != 2 ? hexColor(0xFF5050) : scale(base, 1.0f - 0.7f * t);
-                            ip->line(*fp, a, b, c, 1, false, y0, y1);
+                            ip->lineClip(*fp, ip->clip[E[i].v0], ip->clip[E[i].v1], c, 1, false, y0, y1);
                         } else {
-                            ip->line(*fp, a, b, o.edgeColor, 0.55f, true, y0, y1);
+                            Color c = E[i].faces != 2 ? hexColor(0xFF4040) : o.edgeColor;
+                            ip->lineClip(*fp, ip->clip[E[i].v0], ip->clip[E[i].v1], c, o.wireOpacity, true, y0, y1);
                         }
                     }
                 } else {

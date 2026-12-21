@@ -194,15 +194,23 @@ static void testViewer(const std::string& dir) {
     v.tick();
     CHECK(v.settings().color == 1);
     CHECK(v.view().options.colorMode == stlx::ColorMode::FileColors);
+    CHECK(v.view().pixelMode == PixelMode::Quadrants);  // the default
     screen.type("x");
     v.tick();
-    CHECK(v.view().pixelMode == PixelMode::Quadrants);
+    CHECK(v.view().pixelMode == PixelMode::Braille);
     screen.type("k");
     v.tick();
     CHECK(v.view().options.material.name == stlx::materials()[1].name);
     screen.type("g");
     v.tick();
     CHECK(!v.view().options.showGrid);
+    // Wireframe overlay on and off with w.
+    screen.type("w");
+    v.tick();
+    CHECK(v.settings().wire && v.view().options.showWireframe);
+    screen.type("w");
+    v.tick();
+    CHECK(!v.view().options.showWireframe);
     // Views by number.
     screen.type("5");
     CHECK(v.view().camera.pitch == 90);

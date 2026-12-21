@@ -1,4 +1,4 @@
-# STLx — Specification (SDD), v1.0.0
+# STLx — Specification (SDD), v1.1.0
 
 **What it is.** STLx is a C++11 library with no dependencies that loads, checks, repairs and renders STL meshes,
 plus **stlview**, a full terminal application built on it and on [Graphicx](https://github.com/solariun/Graphicx):
@@ -7,9 +7,9 @@ eight colour modes, fourteen materials, four light rigs, five terminal pixel mod
 measuring, repair, and PNG / STL export. Every core function lives in the library so any program can reuse it;
 the terminal parts are a separate adapter library with a reusable Graphicx widget, `stlx::MeshView` (§0.1, D1).
 
-**Status (2026-12-21).** v1.0.0 written in one session: core library (`libstlx`), Graphicx adapter
-(`libstlx-gfx`), `stlview`, four examples, two test programs. **Verified:** 343 checks pass (`make test`: 277 core,
-66 interface), also under AddressSanitizer + UndefinedBehaviorSanitizer (E3); the core loads, analyses and renders
+**Status (2026-12-21).** v1.1.0 (wireframe overlay, quadrants by default); v1.0.0 written in one session: core library (`libstlx`), Graphicx adapter
+(`libstlx-gfx`), `stlview`, four examples, two test programs. **Verified:** 356 checks pass (`make test`: 287 core,
+69 interface), also under AddressSanitizer + UndefinedBehaviorSanitizer (E3); the core loads, analyses and renders
 the five 0.8–2.2 M-triangle models in `../STL` (E2); every source compiles under D3 with no warning. **Not
 verified:** a Linux build (P1); a real terminal session by a person (the screenshots are gfx-snap's emulator, E4).
 
@@ -22,6 +22,7 @@ the code disagree, the disagreement is a defect to be resolved here first.
 
 | Date | Change |
 |---|---|
+| 2026-12-21 | **v1.1.0.** Asked by Gustavo: "add the option for wireframe as well" and "use Quadrant as the default pixels". `RenderOptions::showWireframe` and `wireOpacity` draw every triangle edge over any render mode (depth-tested in edgeColor; see-through and depth-cued in X-ray and points, where no surface hides them); `w` key, Render menu item, Wire toolbar button, Settings › Scene check and opacity slider, `--wire`. Edge drawing is faster: vertex screen positions are computed once per frame and each band skips the edges outside its rows (wireframe of the 2.15 M-triangle warrior at 640 × 480: 412 → 264 ms). Quadrants (2 × 2 per cell) is now the default pixel mode of the viewer and `--print`. New screenshot `torus-wire.png`. |
 | 2026-12-21 | **v1.0.0.** Asked by Gustavo: "create another repo, using our Graphics … a terminal based and full featured and rich experience for rendering STL files … All core functionalities and items must be written as a lib on its own, so it can be reused by anyone"; during the work: Graphicx as a submodule with `git submodule sync` / `update --init --recursive` on every `make`; the three (later five) models in `../STL` as test cases; "add color to the STL rendering"; "a browser at the left side so we can see all the STL only files down the directory"; "all the controls for better experience, full featured"; screenshots in the README. Core: `math.h`, `mesh.h`, `stl_io.h`, `analysis.h`, `primitives.h`, `camera.h`, `render.h`, `stlx.h`. Adapter: `stlx/gfx/gfx.h` (`toImage`, `printMesh`, `MeshView`). App: `app/browser.*`, `app/viewer.*`, `app/main.cpp`. Tests `tests/test_core.cpp`, `tests/test_view.cpp`; examples `render-ppm`, `analyze`, `print`, `viewer`; `tools/screenshots.sh`; `models/` (six generated shapes). Defects found by the tests and fixed before the first commit: upper-case `SOLID` files were taken for binary; a file holding only `solid` was accepted; lines drew slightly different pixels depending on how rows were shared between threads (now clipped to the screen, not the band); the help text opened scrolled to its end; UBSan found float-to-int overflows in pixel bounds of geometry next to the eye (now clamped first). |
 
 ### How to read this document
@@ -110,7 +111,7 @@ remove degenerate and unused, orient consistently and outward per shell, simplif
 **R5 Rendering.** R5.1 Render modes: shaded (smooth with a crease angle), flat, shaded + wire, hidden line
 (feature edges + silhouettes on paper surfaces), wireframe (depth-cued, open edges red), points, x-ray. R5.2
 Colour modes: material, file colours, normals, height, depth, slope, shells, overhang. R5.3 Six colormaps, fourteen
-materials, four light rigs, intensity and exposure. R5.4 Screen-space ambient occlusion, outlines, feature edges,
+materials, four light rigs, intensity and exposure. R5.4 Screen-space ambient occlusion, outlines, feature edges, a wireframe overlay over any mode,
 floor grid, floor shadow, bounding box, world axes, back-face culling, a cut plane on any axis with the inside in
 the back colour, a highlighted triangle, gradient background. R5.5 Any pixel aspect (terminal cells). R5.6
 Perspective and orthographic cameras with near-plane clipping (a camera inside the model works). R5.7 Picking (the
@@ -216,14 +217,14 @@ Keys (each is also a menu item; `?` / F1 lists them): **File** Ctrl+O open path,
 F5 reload, s export PNG, S save screen, Ctrl+S save STL (a name ending `.ascii.stl` writes ASCII), q quit. **View**
 1–8 front, back, left, right, top, bottom, iso, iso-back; f / 0 fit; r reset; v orthographic; a turntable; + / −
 zoom; F3 side panel; F11 / Z model only; \` statistics; Esc keys to the view. **Render** m / M mode, x pixel mode, Q
-quality, l lights, * / / brighter / darker, o occlusion, u outlines, e edges, g grid, h shadow, b bounds, A axes, G
+quality, l lights, * / / brighter / darker, o occlusion, u outlines, e edges, w wireframe overlay, g grid, h shadow, b bounds, A axes, G
 gizmo, B cull. **Colour** c / C colour mode, k / K material, j colormap, t theme. **Tools** d measure, D clear, \\
 cut, \| cut axis, < / > move the cut, F flip it, y up axis, p place on bed, R repair, O overhangs. In the 3D view:
 arrows orbit, Shift+arrows pan, [ / ] roll.
 
 Settings form sections: View (render, pixels, quality, orthographic, field of view, turntable, spin speed, gizmo,
 statistics), Colour (mode, material, colormap, theme), Light (rig, intensity, exposure, occlusion and strength,
-outlines, smoothing angle), Scene (grid, shadow, bounds, axes, edges and their angle, culling), Cut (on, axis,
+outlines, smoothing angle), Scene (grid, shadow, bounds, axes, wireframe and its opacity, edges and their angle, culling), Cut (on, axis,
 position, flip), Model (up axis, overhang angle, Repair, On bed, PNG, Save STL).
 
 Information panel: name, format and file size, load time, triangles, vertices, size, volume, area, shells, verdict
@@ -236,7 +237,7 @@ position, normal), mode, material or colour mode, pixel mode, render time.
 `stlview [options] [file.stl | folder]` — no output option: the viewer (needs a terminal). `--print` (into the
 terminal; `--size CxR`, `--256`), `--png FILE` (`--size WxH`, 2× supersampled), `--info`, `--save FILE` (`--ascii`)
 do their job and exit. Model: `--generate NAME`, `--up z|y|x`, `--repair`, `--bed`. Look: `--mode`, `--color`,
-`--material`, `--colormap`, `--light`, `--pixels`, `--view`, `--theme`, `--ortho`, `--edges`, `--bounds`, `--axes`,
+`--material`, `--colormap`, `--light`, `--pixels`, `--view`, `--theme`, `--ortho`, `--wire`, `--edges`, `--bounds`, `--axes`,
 `--no-grid`, `--no-shadow`, `--no-ao`, `--no-outline`, `--no-browser`, `--no-panel`. Exit status 0, 1 (a file
 error), 2 (usage).
 
@@ -244,7 +245,7 @@ error), 2 (usage).
 
 | # | What | Result |
 |---|---|---|
-| E1 | `make test` | test-core 277 checks, test-view 66 checks, 0 failed (2026-12-21). Covers: math and inverse; all primitives watertight, consistent, outward, single-shell, with exact box volume / area / Euler / genus and sphere / torus volumes within 1–2 %; binary and ASCII round trips (welding restored, volumes equal); "solid" headers on binary files; VisCAM and Materialise colours and colour round trip; upper-case and multi-solid ASCII; oversize counts, truncation, NaN / ∞, limits, degenerate facets, quads, missing numbers; 200 rounds of random bytes; holes, shells, flips fixed, inside-out fixed, mirror transform, welding a jittered soup, overhang area, corner normals, slicing, simplification, edge lists, edits; camera views, framing (every corner inside, both projections), rays, zoom, pitch clamp; renderer coverage, lighting, picking, projection, culling, cut (40–60 % left), identical output on 1 and 7 threads, every mode × colour mode, names, materials, empty mesh, zero framebuffer, camera inside the model, PPM, downsampling, file colours. Interface: printing in two pixel and colour modes, pixel geometry, MeshView render / pick / drag / wheel / keys / offscreen picture / two-click measure; the browser (hidden folders, folders without STL, case, neighbours); the viewer: load in the background, panels and menu shown, verdict, keys for mode, colour, pixels, material, grid, views, next file, model-only toggle, help open / close, cut and its position, up axis (axes swapped), place on bed, repair, a shown primitive, a missing file, every non-file action run, tiny terminals. |
+| E1 | `make test` | test-core 287 checks, test-view 69 checks, 0 failed (2026-12-21, v1.1.0). Covers: math and inverse; all primitives watertight, consistent, outward, single-shell, with exact box volume / area / Euler / genus and sphere / torus volumes within 1–2 %; binary and ASCII round trips (welding restored, volumes equal); "solid" headers on binary files; VisCAM and Materialise colours and colour round trip; upper-case and multi-solid ASCII; oversize counts, truncation, NaN / ∞, limits, degenerate facets, quads, missing numbers; 200 rounds of random bytes; holes, shells, flips fixed, inside-out fixed, mirror transform, welding a jittered soup, overhang area, corner normals, slicing, simplification, edge lists, edits; camera views, framing (every corner inside, both projections), rays, zoom, pitch clamp; renderer coverage, lighting, picking, projection, culling, cut (40–60 % left), identical output on 1 and 7 threads (with and without the wireframe overlay), the overlay changing every mode but the two that already draw every edge, its opacity, every mode × colour mode, names, materials, empty mesh, zero framebuffer, camera inside the model, PPM, downsampling, file colours. Interface: printing in two pixel and colour modes, pixel geometry, MeshView render / pick / drag / wheel / keys / offscreen picture / two-click measure; the browser (hidden folders, folders without STL, case, neighbours); the viewer: load in the background, panels and menu shown, verdict, keys for mode, colour, pixels (quadrants by default), wireframe overlay, material, grid, views, next file, model-only toggle, help open / close, cut and its position, up axis (axes swapped), place on bed, repair, a shown primitive, a missing file, every non-file action run, tiny terminals. |
 | E2 | `STLX_MODELS=../STL ./bin/test-core`, Apple M-series, 8 threads | All five Meshy AI models load, analyse and render (320 × 200): Obsidian King 816 923 triangles (92 ms), Black Purple Scale Dragon 1 160 635 (126 ms), Violet Wraith 1 386 700 (175 ms), The One Ring 1 494 851 (164 ms), Water Breathing Warrior 2 152 719 (208 ms). Loading + analysis in stlview: 0.24–0.36 s for the 39–55 MB files, 0.6–0.7 s for the 103 MB one. None of the five is watertight (3–45 open edges; some non-manifold), which the verdict reports. |
 | E3 | Both test programs built with `-fsanitize=address,undefined` | 277 + 66 checks pass with no report (2026-12-21). The first run found float-to-int overflows in the pixel bounds of lines and triangles very close to the eye; pixel bounds are now clamped in float before conversion (`floorPx` / `ceilPx`). |
 | E5 | `git clone --recursive https://github.com/solariun/STLx.git && make && make test` | Builds, 343 checks pass (2026-12-21). |
@@ -255,7 +256,7 @@ error), 2 (usage).
 | # | Problem |
 |---|---|
 | P1 | Not built on Linux yet (only macOS / clang). The code uses only POSIX calls, std::thread and the Graphicx layer. |
-| P2 | Wireframe and shaded + wire draw every edge: at 2 M triangles that is ~3 M lines a frame (seconds). A cap or the proxy for edges would help. |
+| P2 | Every-edge drawing (wireframe, shaded + wire, the overlay) costs ~3 M lines a frame at 2 M triangles: 264 ms wireframe, 520 ms shaded + wire at 640 × 480 on 8 cores (the depth test). While moving, MeshView draws the proxy instead; a still frame of a huge mesh stays slow. |
 | P3 | Picking on the proxy (while moving) reports the position but not the triangle index. |
 | P4 | No OBJ / 3MF / PLY input. STL only, by design for v1. |
 | P5 | Ambient occlusion and outlines are tuned on the model radius; very thin or very deep scenes may want their own controls in the form. |
