@@ -1,0 +1,7 @@
+build/
+bin/
+*.o
+*.d
+*.dSYM/
+*.ppm
+.DS_Store

@@ -1,0 +1,583 @@
+// ============================================================================
+//  STLx - tests of the core library (no Graphicx, no terminal).
+//  SPDX-License-Identifier: MIT
+//
+//    make test            (also runs tests/test_view.cpp)
+//    STLX_MODELS=dir ./bin/test-core    also loads every *.stl in dir
+// ============================================================================
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <string>
+#include <unistd.h>
+
+#include <stlx/stlx.h>
+
+static int g_checks = 0, g_failed = 0;
+
+#define CHECK(cond)                                                                    \
+    do {                                                                               \
+        ++g_checks;                                                                    \
+        if (!(cond)) {                                                                 \
+            ++g_failed;                                                                \
+            std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                \
+        }                                                                              \
+    } while (0)
+#define NEAR(a, b, eps) CHECK(std::fabs(static_cast<double>(a) - static_cast<double>(b)) <= (eps))
+
+using namespace stlx;
+
+static std::string tmpPath(const char* name) {
+    const char* t = std::getenv("TMPDIR");
+    std::string d = t && *t ? t : "/tmp";
+    if (d[d.size() - 1] != '/') d += "/";
+    return d + "stlx-test-" + std::to_string(static_cast<long long>(getpid())) + "-" + name;
+}
+
+// ------------------------------------------------------------------ math --
+
+static void testMath() {
+    Vec3 a(1, 2, 3), b(4, 5, 6);
+    NEAR(dot(a, b), 32, 1e-6);
+    Vec3 c = cross(Vec3(1, 0, 0), Vec3(0, 1, 0));
+    CHECK(c == Vec3(0, 0, 1));
+    Mat4 r = Mat4::rotateZ(90);
+    Vec3 p = r.transformPoint(Vec3(1, 0, 0));
+    NEAR(p.x, 0, 1e-6);
+    NEAR(p.y, 1, 1e-6);
+    Mat4 m = Mat4::translate(Vec3(3, -2, 5)) * Mat4::rotate(Vec3(1, 1, 0), 33) * Mat4::scale(2);
+    bool ok = false;
+    Mat4 inv = m.inverse(&ok);
+    CHECK(ok);
+    Vec3 q = inv.transformPoint(m.transformPoint(Vec3(0.3f, -7, 2)));
+    NEAR(q.x, 0.3, 1e-4);
+    NEAR(q.y, -7, 1e-4);
+    NEAR(q.z, 2, 1e-4);
+    Mat4 sing = Mat4::scale(Vec3(1, 0, 1));
+    sing.inverse(&ok);
+    CHECK(!ok);
+    Box3 box;
+    CHECK(box.empty());
+    box.extend(Vec3(-1, 0, 2));
+    box.extend(Vec3(3, 4, -2));
+    CHECK(box.size() == Vec3(4, 4, 4));
+    CHECK(box.center() == Vec3(1, 2, 0));
+    Ray ray = {Vec3(0.2f, 0.2f, 5), Vec3(0, 0, -1)};
+    float t;
+    CHECK(intersect(ray, Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0), t));
+    NEAR(t, 5, 1e-5);
+    Ray miss = {Vec3(2, 2, 5), Vec3(0, 0, -1)};
+    CHECK(!intersect(miss, Vec3(0, 0, 0), Vec3(1, 0, 0), Vec3(0, 1, 0), t));
+    CHECK(mix(color(0, 0, 0), color(200, 100, 50), 0.5f) == color(100, 50, 25));
+}
+
+// ------------------------------------------------------------- primitives --
+
+static void testPrimitives() {
+    std::vector<std::string> names = primitiveNames();
+    CHECK(names.size() == 6);
+    for (size_t i = 0; i < names.size(); ++i) {
+        Mesh m;
+        CHECK(makePrimitive(names[i], m));
+        MeshStats s = analyze(m);
+        if (!s.watertight || !s.consistent || !s.outward) std::printf("  %s: %s\n", names[i].c_str(), s.verdict().c_str());
+        CHECK(s.watertight);
+        CHECK(s.consistent);
+        CHECK(s.outward);
+        CHECK(s.shells == 1);
+        CHECK(s.degenerate == 0);
+    }
+    Mesh box = makeBox(Vec3(2, 3, 4));
+    MeshStats s = analyze(box);
+    CHECK(s.triangles == 12 && s.vertices == 8 && s.edges == 18);
+    NEAR(s.volume, 24, 1e-4);
+    NEAR(s.surfaceArea, 52, 1e-4);
+    CHECK(s.genus == 0);
+    CHECK(s.eulerCharacteristic == 2);
+    Mesh torus = makeTorus(10, 3, 48, 24);
+    s = analyze(torus);
+    CHECK(s.genus == 1);
+    NEAR(s.volume, 2 * kPi * kPi * 10 * 9, 2 * kPi * kPi * 10 * 9 * 0.02);
+    Mesh sphere = makeSphere(5, 64, 32);
+    s = analyze(sphere);
+    NEAR(s.volume, 4.0 / 3 * kPi * 125, 4.0 / 3 * kPi * 125 * 0.01);
+    NEAR(s.centerOfMass.x, 0, 1e-3);
+    NEAR(s.centerOfMass.z, 0, 1e-3);
+    Mesh gear;
+    makePrimitive("gear", gear);
+    CHECK(analyze(gear).genus == 1);
+    CHECK(!makePrimitive("teapot", gear));
+}
+
+// -------------------------------------------------------------------- I/O --
+
+static void testRoundTrip() {
+    Mesh m = makeTorus(10, 3, 24, 12);
+    std::string bin = encodeStl(m, StlFormat::Binary);
+    CHECK(bin.size() == 84 + 50 * m.triangleCount());
+    CHECK(bin.compare(0, 5, "solid") != 0);
+    Mesh back;
+    std::string err;
+    StlInfo info;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(bin.data()), bin.size(), back, err, LoadOptions(), &info));
+    CHECK(info.format == StlFormat::Binary);
+    CHECK(back.triangleCount() == m.triangleCount());
+    CHECK(back.vertexCount() == m.vertexCount());  // welded back to shared vertices
+    std::string asc = encodeStl(m, StlFormat::Ascii);
+    Mesh back2;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(asc.data()), asc.size(), back2, err, LoadOptions(), &info));
+    CHECK(info.format == StlFormat::Ascii);
+    CHECK(back2.triangleCount() == m.triangleCount());
+    CHECK(back2.vertexCount() == m.vertexCount());
+    NEAR(analyze(back2).volume, analyze(m).volume, 1e-2);
+
+    // Files on disk, atomically written.
+    std::string p = tmpPath("rt.stl");
+    CHECK(saveStl(p, m, StlFormat::Binary, err));
+    Mesh disk;
+    CHECK(loadStl(p, disk, err));
+    CHECK(disk.triangleCount() == m.triangleCount());
+    ::unlink(p.c_str());
+    CHECK(!loadStl(p, disk, err));
+    CHECK(!err.empty());
+    CHECK(!loadStl("/", disk, err));  // a directory
+}
+
+static std::string binaryStl(const std::string& header80, unsigned count, const std::vector<float>& facets,
+                             const std::vector<unsigned>& attrs = std::vector<unsigned>()) {
+    std::string s = header80;
+    s.resize(80, ' ');
+    for (int i = 0; i < 4; ++i) s.push_back(static_cast<char>((count >> (8 * i)) & 255));
+    size_t n = facets.size() / 12;
+    for (size_t f = 0; f < n; ++f) {
+        for (int k = 0; k < 12; ++k) {
+            float v = facets[f * 12 + k];
+            unsigned u;
+            std::memcpy(&u, &v, 4);
+            for (int i = 0; i < 4; ++i) s.push_back(static_cast<char>((u >> (8 * i)) & 255));
+        }
+        unsigned a = f < attrs.size() ? attrs[f] : 0;
+        s.push_back(static_cast<char>(a & 255));
+        s.push_back(static_cast<char>(a >> 8));
+    }
+    return s;
+}
+
+static void testFormats() {
+    std::vector<float> one = {0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0};
+    // A binary file whose header starts with "solid" (exporters do this).
+    std::string b = binaryStl("solid but binary", 1, one);
+    CHECK(detectStlFormat(reinterpret_cast<const unsigned char*>(b.data()), b.size()) == StlFormat::Binary);
+    Mesh m;
+    std::string err;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(b.data()), b.size(), m, err));
+    CHECK(m.triangleCount() == 1);
+    // VisCAM colours: bit 15 set, 5-5-5 RGB.
+    std::vector<unsigned> attrs(1, 0x8000u | (31u << 10));  // pure red
+    std::string c = binaryStl("colour", 1, one, attrs);
+    StlInfo info;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(c.data()), c.size(), m, err, LoadOptions(), &info));
+    CHECK(info.colored);
+    CHECK(m.hasColors());
+    CHECK(m.colors[0] == color(255, 0, 0));
+    // Materialise: COLOR= default, bit 15 clear = BGR facet colour.
+    std::string hdr = "COLOR=";
+    hdr.push_back(static_cast<char>(10));
+    hdr.push_back(static_cast<char>(20));
+    hdr.push_back(static_cast<char>(30));
+    hdr.push_back(static_cast<char>(255));
+    std::vector<unsigned> mat(1, 31u);  // blue... in BGR the low bits are red
+    std::string mc = binaryStl(hdr, 1, one, mat);
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(mc.data()), mc.size(), m, err, LoadOptions(), &info));
+    CHECK(m.hasColors() && m.colors[0] == color(255, 0, 0));
+    // Saved colours survive (VisCAM style).
+    std::string again = encodeStl(m, StlFormat::Binary);
+    Mesh m2;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(again.data()), again.size(), m2, err));
+    CHECK(m2.hasColors() && m2.colors[0].r > 240 && m2.colors[0].g == 0);
+    // Upper-case keywords and several solids in one ASCII file.
+    const char* asc =
+        "SOLID a\n FACET NORMAL 0 0 1\n OUTER LOOP\n VERTEX 0 0 0\n VERTEX 1 0 0\n VERTEX 0 1 0\n ENDLOOP\n ENDFACET\nENDSOLID a\n"
+        "solid b\n facet normal 0 0 1\n outer loop\n vertex 0 0 1\n vertex 1 0 1\n vertex 0 1 1\n endloop\n endfacet\nendsolid b\n";
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(asc), std::strlen(asc), m, err));
+    CHECK(m.triangleCount() == 2);
+    CHECK(m.name == "a");
+}
+
+static void testHostileFiles() {
+    Mesh m;
+    std::string err;
+    std::vector<float> one = {0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0};
+    // A count far larger than the file: refused before allocating.
+    std::string big = binaryStl("x", 0xFFFFFFFFu, one);
+    CHECK(!loadStlFromMemory(reinterpret_cast<const unsigned char*>(big.data()), big.size(), m, err));
+    CHECK(m.empty());
+    // Too short.
+    CHECK(!loadStlFromMemory(reinterpret_cast<const unsigned char*>("solid"), 5, m, err));
+    CHECK(!loadStlFromMemory(reinterpret_cast<const unsigned char*>(""), 0, m, err));
+    // NaN and infinite corners: skipped, counted.
+    float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+    std::vector<float> bad = {0, 0, 1, nan, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, inf, 0, 0, 0, 1, 0,
+                              0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0};
+    std::string b = binaryStl("x", 3, bad);
+    StlInfo info;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(b.data()), b.size(), m, err, LoadOptions(), &info));
+    CHECK(m.triangleCount() == 1);
+    CHECK(info.skipped == 2);
+    LoadOptions strict;
+    strict.skipInvalid = false;
+    CHECK(!loadStlFromMemory(reinterpret_cast<const unsigned char*>(b.data()), b.size(), m, err, strict));
+    // The triangle limit.
+    LoadOptions small;
+    small.maxTriangles = 0;
+    std::string ok1 = binaryStl("x", 1, one);
+    CHECK(!loadStlFromMemory(reinterpret_cast<const unsigned char*>(ok1.data()), ok1.size(), m, err, small));
+    // Degenerate facets are dropped (or kept on request).
+    std::vector<float> flat = {0, 0, 1, 0, 0, 0, 1, 0, 0, 2, 0, 0};
+    std::string d = binaryStl("x", 1, flat);
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(d.data()), d.size(), m, err, LoadOptions(), &info));
+    CHECK(m.triangleCount() == 0 && info.degenerate == 1);
+    // Broken ASCII: a quad, a missing number, garbage.
+    const char* quad = "solid q\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 1 1 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid\n";
+    CHECK(!loadStlFromMemory(reinterpret_cast<const unsigned char*>(quad), std::strlen(quad), m, err));
+    CHECK(err.find("line") != std::string::npos);
+    const char* nonum = "solid q\nfacet normal 0 0 1\nouter loop\nvertex 0 0\n";
+    CHECK(!loadStlFromMemory(reinterpret_cast<const unsigned char*>(nonum), std::strlen(nonum), m, err));
+    // Random bytes never crash.
+    std::string noise(5000, '\0');
+    unsigned seed = 12345;
+    for (int round = 0; round < 200; ++round) {
+        size_t n = 1 + seed % noise.size();
+        for (size_t i = 0; i < n; ++i) {
+            seed = seed * 1103515245u + 12345u;
+            noise[i] = static_cast<char>(seed >> 16);
+        }
+        if (round % 3 == 0) noise.replace(0, 6, "solid ");
+        loadStlFromMemory(reinterpret_cast<const unsigned char*>(noise.data()), n, m, err);
+    }
+    CHECK(true);
+}
+
+// --------------------------------------------------------------- analysis --
+
+static void testAnalysis() {
+    // A box with one triangle removed: a hole of 3 edges.
+    Mesh box = makeBox(Vec3(1, 1, 1));
+    box.triangles.pop_back();
+    box.computeNormals();
+    MeshStats s = analyze(box);
+    CHECK(!s.watertight);
+    CHECK(s.boundaryEdges == 3);
+    CHECK(s.genus == -1);
+    // Two boxes: two shells.
+    Mesh two = makeBox(Vec3(1, 1, 1));
+    Mesh other = makeBox(Vec3(1, 1, 1));
+    other.translate(Vec3(5, 0, 0));
+    two.append(other);
+    CHECK(analyze(two).shells == 2);
+    // One triangle flipped: inconsistent; orientConsistently fixes it.
+    Mesh flip = makeBox(Vec3(1, 1, 1));
+    std::swap(flip.triangles[3].b, flip.triangles[3].c);
+    flip.computeNormals();
+    CHECK(!analyze(flip).consistent);
+    CHECK(orientConsistently(flip) == 1);
+    s = analyze(flip);
+    CHECK(s.consistent && s.outward);
+    // Inside out: turned outward.
+    Mesh inside = makeSphere(2, 16, 8);
+    inside.flipWinding();
+    CHECK(!analyze(inside).outward);
+    size_t inverted = 0;
+    orientConsistently(inside, &inverted);
+    CHECK(inverted == 1 && analyze(inside).outward);
+    // Mirroring transform keeps it outward.
+    Mesh mir = makeTorus(5, 1, 16, 8);
+    mir.transform(Mat4::scale(Vec3(-1, 1, 1)));
+    CHECK(analyze(mir).outward);
+    // Welding: a soup with corners 1e-5 apart becomes closed.
+    Mesh soup = makeBox(Vec3(1, 1, 1));
+    Mesh jitter;
+    for (size_t i = 0; i < soup.triangleCount(); ++i) {
+        Vec3 off(static_cast<float>(i) * 1e-6f, 0, 0);
+        jitter.addTriangle(soup.corner(i, 0) + off, soup.corner(i, 1) + off, soup.corner(i, 2) + off);
+    }
+    CHECK(!analyze(jitter).watertight);
+    RepairReport r = repair(jitter, 1e-4f);
+    CHECK(r.welded > 0);
+    CHECK(analyze(jitter).watertight);
+    // Overhang: a box floating above the bed has its bottom face over air.
+    Mesh fl = makeBox(Vec3(2, 2, 2));
+    fl.translate(Vec3(0, 0, 0));
+    s = analyze(fl);
+    NEAR(s.overhangArea, 0, 1e-6);  // the bottom is the bed
+    Mesh t = makeBox(Vec3(2, 2, 2));
+    Mesh pillar = makeBox(Vec3(0.2f, 0.2f, 4));
+    pillar.translate(Vec3(0, 0, -2));  // reaches below: the box floats on it
+    t.append(pillar);
+    s = analyze(t);
+    CHECK(s.overhangArea > 3.9 && s.overhangArea < 4.1);
+    // Corner normals: a sphere is smooth, a box keeps its corners.
+    std::vector<Vec3> cn;
+    cornerNormals(box, 40, cn);
+    CHECK(cn.size() == box.triangleCount() * 3);
+    NEAR(length(cn[0]), 1, 1e-5);
+    CHECK(dot(cn[0], box.normals[0]) > 0.999f);
+    // Slicing a box at mid height: four segments of the square... two per side.
+    Mesh cube = makeBox(Vec3(2, 2, 2));
+    std::vector<Segment> segs = sliceZ(cube, 0.1f);
+    CHECK(segs.size() == 8);
+    // Simplify: fewer triangles, similar size.
+    Mesh sph = makeSphere(10, 200, 100);
+    Mesh light = simplify(sph, 4000);
+    CHECK(light.triangleCount() < sph.triangleCount() / 4);
+    CHECK(light.triangleCount() > 500);
+    NEAR(light.bounds().size().x, sph.bounds().size().x, 2.0);
+    // EdgeList neighbours.
+    EdgeList el;
+    el.build(cube);
+    CHECK(el.size() == 18 && el.boundaryCount() == 0);
+    CHECK(el.featureEdges(cube, 30).size() == 12);
+    // Mesh edits.
+    Mesh e = makeBox(Vec3(2, 2, 2));
+    e.translate(Vec3(10, 10, 10));
+    e.placeOnBed();
+    NEAR(e.bounds().min.z, 0, 1e-5);
+    NEAR(e.bounds().center().x, 0, 1e-5);
+    std::uint64_t rev = e.revision();
+    e.scale(2);
+    CHECK(e.revision() != rev);
+    NEAR(e.bounds().size().x, 4, 1e-5);
+    Mesh u = makeBox(Vec3(1, 1, 1));
+    u.addVertex(Vec3(9, 9, 9));
+    CHECK(u.removeUnusedVertices() == 1);
+}
+
+// ----------------------------------------------------------------- camera --
+
+static void testCamera() {
+    Camera c;
+    c.setView(View::Front);
+    Vec3 f = c.forward();
+    NEAR(f.y, 1, 1e-5);  // looks along +Y
+    NEAR(c.up().z, 1, 1e-5);
+    c.setView(View::Top);
+    NEAR(c.forward().z, -1, 1e-5);
+    NEAR(length(c.up()), 1, 1e-5);
+    c.setView(View::Right);
+    NEAR(c.forward().x, -1, 1e-5);
+    Box3 b(Vec3(-10, -5, 0), Vec3(10, 5, 8));
+    c.setView(View::Iso);
+    c.frame(b, 1.5f);
+    // Every corner inside the view after framing.
+    Mat4 vp = c.projection(1.5f) * c.view();
+    for (int i = 0; i < 8; ++i) {
+        Vec4 p = vp * Vec4(b.corner(i), 1);
+        CHECK(p.w > 0);
+        CHECK(std::fabs(p.x / p.w) <= 1 && std::fabs(p.y / p.w) <= 1);
+        CHECK(p.z / p.w > -1 && p.z / p.w < 1);
+    }
+    c.orthographic = true;
+    c.frame(b, 1.5f);
+    vp = c.projection(1.5f) * c.view();
+    for (int i = 0; i < 8; ++i) {
+        Vec4 p = vp * Vec4(b.corner(i), 1);
+        CHECK(std::fabs(p.x / p.w) <= 1 && std::fabs(p.y / p.w) <= 1);
+    }
+    // The centre ray hits the target.
+    Ray r = c.ray(0, 0, 1.5f);
+    Vec3 toT = c.target - r.origin;
+    NEAR(length(cross(toT, r.direction)), 0, 1e-3);
+    float d0 = c.distance;
+    c.zoom(0.5f);
+    NEAR(c.distance, d0 * 0.5f, 1e-4);
+    c.orbit(0, 500);
+    CHECK(c.pitch <= 90);
+}
+
+// --------------------------------------------------------------- renderer --
+
+static int countModel(const Framebuffer& fb) {
+    int n = 0;
+    for (int y = 0; y < fb.height(); ++y)
+        for (int x = 0; x < fb.width(); ++x)
+            if (fb.triangle(x, y) != Framebuffer::kNoTriangle) ++n;
+    return n;
+}
+
+static void testRender() {
+    Mesh m = makeSphere(10, 32, 16);
+    Framebuffer fb(160, 120);
+    Camera cam;
+    cam.setView(View::Front);
+    cam.frame(m.bounds(), fb.aspect());
+    Renderer r;
+    RenderOptions o;
+    o.showGrid = false;
+    r.render(m, cam, o, fb);
+    int covered = countModel(fb);
+    CHECK(covered > 1000);
+    CHECK(fb.triangle(80, 60) != Framebuffer::kNoTriangle);
+    CHECK(fb.triangle(0, 0) == Framebuffer::kNoTriangle);
+    CHECK(fb.depth(80, 60) < 1);
+    // The centre pixel is lit (not the background).
+    Color c = fb.at(80, 60);
+    CHECK(c.r + c.g + c.b > 150);
+    // Picking the centre: on the front of the sphere.
+    PickResult hit;
+    CHECK(r.pick(m, fb, 80, 60, hit));
+    NEAR(hit.position.y, -10, 0.8);
+    CHECK(hit.normal.y < -0.8f);
+    // project() puts the target near the centre.
+    float px, py;
+    CHECK(r.project(Vec3(0, 0, 0), px, py));
+    NEAR(px, 80, 2);
+    NEAR(py, 60, 2);
+    // Cull back faces: the same picture for a closed mesh.
+    RenderOptions cull = o;
+    cull.cullBackFaces = true;
+    Framebuffer fb2(160, 120);
+    r.render(m, cam, cull, fb2);
+    CHECK(countModel(fb2) == covered);
+    // A cut at the middle across X hides about half.
+    RenderOptions cut = o;
+    cut.clip = true;
+    cut.clipAxis = 0;
+    cut.clipPosition = 0.5f;
+    Framebuffer fb3(160, 120);
+    r.render(m, cam, cut, fb3);
+    int half = countModel(fb3);
+    CHECK(half > covered * 0.4 && half < covered * 0.6);
+    // Threads give the same picture as one thread.
+    RenderOptions one = o, many = o;
+    one.threads = 1;
+    many.threads = 7;
+    Framebuffer a(200, 150), b(200, 150);
+    Mesh g = makeTorus(10, 3);
+    Camera gc;
+    gc.frame(g.bounds(), a.aspect());
+    Renderer r1, r2;
+    one.showGrid = many.showGrid = true;
+    one.showEdges = many.showEdges = true;
+    r1.render(g, gc, one, a);
+    r2.render(g, gc, many, b);
+    CHECK(a.colors() == b.colors());
+    CHECK(r2.stats().threads == 7);
+    // Every mode, colour mode, colormap and light renders something.
+    for (int mode = 0; mode < 7; ++mode)
+        for (int cm = 0; cm < 8; ++cm) {
+            RenderOptions x = o;
+            x.mode = static_cast<RenderMode>(mode);
+            x.colorMode = static_cast<ColorMode>(cm);
+            x.colormap = static_cast<Colormap>(cm % 6);
+            x.lights = static_cast<LightRig>(cm % 4);
+            x.showBounds = x.showAxes = (cm & 1) != 0;
+            Framebuffer f(64, 48);
+            r.render(g, gc, x, f);
+            int changed = 0;
+            Color bg = f.at(0, 0);
+            for (int i = 0; i < 64 * 48; ++i)
+                if (f.colors()[i] != bg) ++changed;
+            if (changed < 40) std::printf("  mode %d colour %d: %d pixels\n", mode, cm, changed);
+            CHECK(changed >= 40);
+        }
+    // Names round-trip.
+    for (int i = 0; i < 7; ++i) {
+        RenderMode rm;
+        CHECK(parseRenderMode(renderModeName(static_cast<RenderMode>(i)), rm) && static_cast<int>(rm) == i);
+    }
+    for (int i = 0; i < 8; ++i) {
+        ColorMode cm;
+        CHECK(parseColorMode(colorModeName(static_cast<ColorMode>(i)), cm) && static_cast<int>(cm) == i);
+    }
+    Material mat;
+    CHECK(findMaterial("gold", mat) && mat.metal);
+    CHECK(!findMaterial("unobtainium", mat) && mat.name == "clay");
+    CHECK(materials().size() >= 12);
+    // Edge cases: empty mesh, zero-size framebuffer, camera inside the model.
+    Mesh empty;
+    Framebuffer ef(32, 32);
+    r.render(empty, cam, o, ef);
+    CHECK(countModel(ef) == 0);
+    Framebuffer zero(0, 0);
+    r.render(m, cam, o, zero);
+    Camera inside = cam;
+    inside.distance = 1;  // the eye is inside the sphere: near-plane clipping
+    Framebuffer inf(80, 60);
+    r.render(m, inside, o, inf);
+    CHECK(true);
+    // PPM and supersampling.
+    std::string ppm = fb.ppm();
+    CHECK(ppm.compare(0, 2, "P6") == 0);
+    CHECK(ppm.size() == std::string("P6\n160 120\n255\n").size() + 160 * 120 * 3);
+    Framebuffer small = fb.downsampled(2);
+    CHECK(small.width() == 80 && small.height() == 60);
+    CHECK(colormap(Colormap::Gray, 1) == color(255, 255, 255));
+    CHECK(colormap(Colormap::Gray, 0) == color(0, 0, 0));
+    // File colours show.
+    Mesh colored = makeBox(Vec3(10, 10, 10));
+    colored.colors.assign(colored.triangleCount(), color(255, 0, 0));
+    RenderOptions fc = o;
+    fc.colorMode = ColorMode::FileColors;
+    fc.ambientOcclusion = false;
+    fc.outline = false;
+    Camera cc;
+    cc.setView(View::Front);
+    cc.frame(colored.bounds(), 1);
+    Framebuffer cf(50, 50);
+    r.render(colored, cc, fc, cf);
+    Color mid = cf.at(25, 25);
+    CHECK(mid.r > 2 * mid.g && mid.r > 2 * mid.b);
+}
+
+// ------------------------------------------------------------ real models --
+
+static void testModels(const char* dir) {
+    DIR* d = ::opendir(dir);
+    if (!d) {
+        std::printf("  (no models in %s)\n", dir);
+        return;
+    }
+    while (struct dirent* e = ::readdir(d)) {
+        std::string n = e->d_name;
+        if (n.size() < 4 || (n.substr(n.size() - 4) != ".stl" && n.substr(n.size() - 4) != ".STL")) continue;
+        std::string p = std::string(dir) + "/" + n;
+        Mesh m;
+        std::string err;
+        StlInfo info;
+        bool ok = loadStl(p, m, err, LoadOptions(), &info);
+        CHECK(ok);
+        if (!ok) {
+            std::printf("  %s: %s\n", n.c_str(), err.c_str());
+            continue;
+        }
+        MeshStats s = analyze(m);
+        CHECK(s.triangles > 0);
+        CHECK(s.surfaceArea > 0);
+        Framebuffer fb(320, 200);
+        Camera cam;
+        cam.frame(m.bounds(), fb.aspect());
+        Renderer r;
+        RenderOptions o;
+        r.render(m, cam, o, fb);
+        CHECK(countModel(fb) > 1000);
+        std::printf("  %-60s %9zu triangles  %-28s render %.0f ms\n", n.c_str(), s.triangles, s.verdict().c_str(),
+                    r.stats().milliseconds);
+    }
+    ::closedir(d);
+}
+
+int main() {
+    testMath();
+    testPrimitives();
+    testRoundTrip();
+    testFormats();
+    testHostileFiles();
+    testAnalysis();
+    testCamera();
+    testRender();
+    if (const char* dir = std::getenv("STLX_MODELS")) testModels(dir);
+    std::printf("test-core: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

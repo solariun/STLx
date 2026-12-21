@@ -1,0 +1,131 @@
+// ============================================================================
+//  stlview - the STLx terminal viewer.  C++11.  SPDX-License-Identifier: MIT
+// ----------------------------------------------------------------------------
+//  File:   app/viewer.h
+//
+//  Viewer: the whole interactive program, built from Graphicx widgets and
+//  the STLx MeshView:
+//
+//   ┌ menu bar: File View Render Color Tools Help ─────────────────────────┐
+//   │ STL browser │            3D view (MeshView)          │ Model info    │
+//   │ (tree)      │                                        │ Settings form │
+//   └ status: file · mode · colour · triangles · render ms · pick ─────────┘
+//
+//  Every key is also a menu item (Graphicx actions), panels are resized by
+//  dragging their splitters and toggled with F2 / F3 / F11.  Files load
+//  and are analysed on a background thread, so the interface never stops,
+//  even for files of millions of triangles.
+//
+//  The variables below are the settings' single source of truth: keys,
+//  menus and the settings form all change them, and sync() copies them
+//  into the MeshView before each frame.
+// ============================================================================
+#ifndef STLVIEW_VIEWER_H
+#define STLVIEW_VIEWER_H
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <graphicx/tui.h>
+#include <stlx/gfx/gfx.h>
+
+#include "browser.h"
+
+namespace stlview {
+
+struct Settings {
+    Settings();
+    int mode, color, material, colormap, lights, pixels, clipAxis, up, theme;
+    double lightIntensity, exposure, crease, feature, overhang, clipPos, aoStrength, fov, rotateSpeed;
+    int supersample;
+    bool ao, outline, edges, grid, shadow, bounds, axes, gizmo, cull, clip, clipFlip, ortho, autoRotate, stats;
+    bool showBrowser, showPanel;
+};
+
+class Viewer {
+public:
+    explicit Viewer(const Settings& settings = Settings());
+    ~Viewer();
+
+    gfx::ui::App& app() { return app_; }
+    stlx::MeshView& view() { return view_; }
+    FileBrowser& browser() { return browser_; }
+    Settings& settings() { return s_; }
+    const stlx::Mesh* mesh() const { return mesh_.get(); }
+    const stlx::MeshStats& stats() const { return stats_; }
+
+    // Opens a file (background load); a directory goes to the browser.
+    void open(const std::string& path);
+    // Shows a mesh built by the program (a primitive, a test mesh).
+    void show(const stlx::Mesh& mesh, const std::string& label);
+    void setBrowserRoot(const std::string& dir);
+    // True while a file loads or a mesh is re-analysed.
+    bool busy() const;
+    // Waits for the background job (tests, the command line).
+    void waitIdle();
+
+    // One frame's bookkeeping (finished loads, settings into the view,
+    // status bar); App::run calls it before every frame.
+    void tick();
+    int run(int fps = 30);
+
+    // Actions by id (the same as the menus run): "view.front", "render.next"...
+    bool trigger(const std::string& id) { return app_.trigger(id); }
+
+private:
+    struct Job;
+    void buildActions();
+    void buildLayout();
+    void buildSettingsForm();
+    void sync();
+    void updateInfo();
+    void updateStatus();
+    void startJob(const std::string& label, std::function<void(Job&)> work);
+    void finishJob();
+    void cycle(int& value, int count, int step);
+    void exportPng();
+    void exportStl();
+    void screenshot();
+    void showHelp();
+    void applyUpAxis(int newUp);
+    void repairMesh();
+    void placeOnBed();
+    std::string baseName() const;
+
+    Settings s_;
+    gfx::ui::App app_;
+    gfx::ui::Toolbar menu_;
+    FileBrowser browser_;
+    gfx::ui::Panel browserPanel_, infoPanel_, settingsPanel_;
+    gfx::ui::Label browserHeader_;
+    stlx::MeshView view_;
+    gfx::ui::KeyValue info_;
+    gfx::ui::Form form_;
+    gfx::ui::StatusBar status_;
+    gfx::ui::Splitter leftSplit_, rightSplit_, panelSplit_;
+    gfx::ui::TextView help_;
+    bool helpOpen_;
+    std::int64_t highlight_;
+    unsigned frame_;
+
+    std::unique_ptr<stlx::Mesh> mesh_;
+    stlx::MeshStats stats_;
+    stlx::StlInfo fileInfo_;
+    std::string path_, label_, loadError_;
+    double loadMs_;
+    std::string pickText_;
+    int appliedUp_;
+
+    std::unique_ptr<Job> job_;
+    std::string pending_;
+    std::vector<std::string> materialNames_, themeNames_;
+};
+
+}  // namespace stlview
+
+#endif

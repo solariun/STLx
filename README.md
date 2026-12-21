@@ -1,0 +1,194 @@
+# STLx
+
+A terminal 3D viewer for STL files, and the C++11 library behind it.
+
+**stlview** has a browser on the left that lists every STL file below a folder. Next to it is an interactive 3D
+view: drag with the mouse to orbit, pan and zoom. It offers seven render modes, eight colour modes, fourteen
+materials, four light setups and five ways of drawing pixels in a terminal. A side panel shows the model's checks
+and settings: whether it is watertight, its volume and shells, overhangs, cut views, measurements and repair.
+Every function has a key and a menu item. Large models stay smooth: the five test models have 0.8 to 2.2 million
+triangles, and each frame takes 90 to 210 ms at full quality on 8 cores.
+
+All the work happens in **libstlx**, a library with no dependencies that you can use in your own programs. It reads,
+checks, repairs and renders meshes into a plain RGB framebuffer. **libstlx-gfx** adds a reusable widget,
+`stlx::MeshView`, for [Graphicx](https://github.com/solariun/Graphicx) terminal apps.
+
+![stlview with the browser, the 3D view, model information and settings](docs/img/viewer.png)
+
+| | |
+|---|---|
+| ![height colormap](docs/img/king-height.png) Height colour mode, turbo colormap, quadrant pixels | ![gold material](docs/img/warrior-gold.png) Gold material, dramatic lights |
+| ![normals in braille](docs/img/ring-normals.png) Normals colour mode, braille pixels | ![x-ray](docs/img/wraith-xray.png) X-ray mode |
+| ![hidden line](docs/img/king-hidden.png) Hidden-line mode in braille | ![gear with edges](docs/img/gear-overhang.png) Built-in gear, steel material, feature edges |
+| ![menus](docs/img/menu.png) The Colour menu | ![help](docs/img/help.png) Help, listing every key |
+
+`stlview --print` writes the picture into the terminal as text, for scripts and SSH sessions:
+
+![printed into the terminal](docs/img/print.png)
+
+## Build
+
+You need a C++11 compiler (clang or gcc), `make` and `git`. Graphicx is a git submodule.
+
+```bash
+git clone --recursive https://github.com/solariun/STLx.git
+```
+
+```bash
+cd STLx && make -j8
+```
+
+Every `make` first runs `git submodule sync --recursive` and `git submodule update --init --recursive`. To build
+offline without that step, run `make UPDATE=0`.
+
+| Target | What it builds |
+|---|---|
+| `make` | `build/libstlx.a`, `build/libstlx-gfx.a`, `bin/stlview`, the examples |
+| `make lib` | only the core library, without Graphicx |
+| `make test` | runs `bin/test-core` (277 checks) and `bin/test-view` (66 checks) |
+| `make models` | writes six sample shapes to `models/` |
+| `make screenshots` | regenerates `docs/img/` (the `MODELS` folder defaults to `../STL`) |
+| `make install` | headers, libraries and `stlview` under `PREFIX` (default `/usr/local`) |
+
+The code is strict C++11 (`-std=c++11 -pedantic-errors`) and builds without warnings. It has been tested on macOS;
+Linux should work but has not been checked yet.
+
+## Using stlview
+
+```bash
+bin/stlview                   # browse STL files below the current folder
+```
+
+```bash
+bin/stlview ~/models          # browse another folder
+```
+
+```bash
+bin/stlview dragon.stl        # open a file, browsing its folder
+```
+
+**Mouse:** left drag orbits, right drag (or Shift + drag) pans, the wheel zooms. A click picks a triangle and a
+double click makes the clicked point the centre of rotation. Splitters between panels can be dragged, and so can
+the sliders in the settings.
+
+**Keys:** each key is also in the menus, and `?` or F1 shows them all.
+
+| | |
+|---|---|
+| **File** | Ctrl+O open · F2 browser · n / N next / previous file · F5 reload · s PNG of the view (1920 × 1080) · S PNG of the screen · Ctrl+S save STL · q quit |
+| **View** | 1–8 front, back, left, right, top, bottom, iso, iso back · f fit · r reset · v orthographic · a turntable · + / − zoom · arrows orbit · Shift+arrows pan · [ ] roll · F3 side panel · F11 model only · \` statistics |
+| **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
+| **Colour** | c / C colour mode · k / K material · j colormap · t theme |
+| **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour |
+
+**Render modes:** shaded, flat, shaded + wire, hidden line, wireframe, points, x-ray.
+**Colour modes:** material, file colours, normals, height, depth, slope, shells, overhang.
+**Pixel modes:** half blocks, quadrants, braille, dots, ASCII.
+
+Loading and repairs run in the background, so the interface keeps responding while a 100 MB file loads.
+
+### Command line
+
+```bash
+stlview model.stl --png out.png --size 1920x1080 --material gold --view iso
+```
+
+```bash
+stlview model.stl --info          # size, volume, area, shells, watertight, genus, overhangs...
+```
+
+```bash
+stlview model.stl --repair --bed --save fixed.stl
+```
+
+```bash
+stlview --generate torus --print --size 80x30 --color normals
+```
+
+Options: `--print`, `--png FILE`, `--info`, `--save FILE` (with `--ascii`), `--size`, `--generate box|sphere|cylinder|cone|torus|gear`,
+`--up z|y|x`, `--repair`, `--bed`, `--mode`, `--color`, `--material`, `--colormap`, `--light`, `--pixels`,
+`--view`, `--theme`, `--ortho`, `--edges`, `--bounds`, `--axes`, `--no-grid`, `--no-shadow`, `--no-ao`,
+`--no-outline`, `--256`, `--no-browser`, `--no-panel`. Run `stlview --help` for the details.
+
+## Using the library
+
+Include `<stlx/stlx.h>` and link `build/libstlx.a` (plus `-pthread`). It has no other dependencies.
+
+```cpp
+#include <cstdio>
+#include <fstream>
+#include <stlx/stlx.h>
+
+int main() {
+    stlx::Mesh mesh;
+    std::string error;
+    if (!stlx::loadStl("part.stl", mesh, error)) return 1;   // binary or ASCII, any size
+
+    stlx::MeshStats s = stlx::analyze(mesh);                 // volume, area, shells, open edges, genus...
+    std::printf("%s, volume %.1f\n", s.verdict().c_str(), s.volume);
+
+    stlx::repair(mesh);                                      // weld, drop degenerates, fix orientation
+
+    stlx::Framebuffer fb(1280, 720);
+    stlx::Camera cam;
+    cam.setView(stlx::View::Iso);
+    cam.frame(mesh.bounds(), fb.aspect());
+
+    stlx::RenderOptions o;
+    o.colorMode = stlx::ColorMode::Height;
+    stlx::findMaterial("copper", o.material);
+
+    stlx::Renderer renderer;                                 // uses every core
+    renderer.render(mesh, cam, o, fb);
+    std::ofstream("part.ppm", std::ios::binary) << fb.ppm();
+    stlx::saveStl("fixed.stl", mesh, stlx::StlFormat::Binary, error);
+}
+```
+
+| Header | Contents |
+|---|---|
+| `stlx/math.h` | vectors, 4 × 4 matrices, boxes, rays, colours |
+| `stlx/mesh.h` | `Mesh`: an indexed triangle mesh, welded on load; transform, centre, place on bed, weld, clean up |
+| `stlx/stl_io.h` | `loadStl`, `loadStlFromMemory`, `saveStl`, `encodeStl`: binary and ASCII, VisCAM / Materialise colours, safe on damaged files |
+| `stlx/analysis.h` | `analyze`, edges, shells, overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ` |
+| `stlx/primitives.h` | box, sphere, cylinder, cone, torus, gear |
+| `stlx/camera.h` | orbit camera: views, framing, perspective / orthographic, picking rays |
+| `stlx/render.h` | `Renderer` (multithreaded software rasterizer), `RenderOptions`, modes, materials, colormaps, `pick`, `project` |
+
+### In a Graphicx app
+
+`MeshView` is a Graphicx widget with mouse and key controls, a turntable, a gizmo, picking and measuring. Link
+`build/libstlx-gfx.a`, `build/libstlx.a` and Graphicx.
+
+```cpp
+#include <graphicx/tui.h>
+#include <stlx/gfx/gfx.h>
+
+int main(int argc, char** argv) {
+    stlx::Mesh mesh;
+    std::string error;
+    if (argc < 2 || !stlx::loadStl(argv[1], mesh, error)) return 2;
+
+    gfx::ui::App app(gfx::theme("blue"));
+    stlx::MeshView view;
+    view.setMesh(&mesh);
+    view.autoRotate = true;
+    app.bindKey('q', [&]() { app.quit(); });
+    app.setLayout(gfx::ui::column().add(view, gfx::ui::flex()));
+    app.focus(view);
+    app.run(30);
+}
+```
+
+To print a picture without an app, use `stlx::printMesh(mesh, columns, rows, options, pixelMode, view)`.
+To get a `gfx::Image`, use `stlx::toImage(framebuffer)`.
+
+The `examples/` folder has `render-ppm`, `analyze` (core library only), `print` and `viewer`.
+
+## Design
+
+[spec.md](spec.md) covers the decisions, requirements, how each part works, measurements and open problems.
+
+## License
+
+MIT, © 2026 Gustavo Campos. The sample models in the screenshots are not part of this repository.

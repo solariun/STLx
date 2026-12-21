@@ -1,0 +1,270 @@
+# STLx — Specification (SDD), v1.0.0
+
+**What it is.** STLx is a C++11 library with no dependencies that loads, checks, repairs and renders STL meshes,
+plus **stlview**, a full terminal application built on it and on [Graphicx](https://github.com/solariun/Graphicx):
+a file browser of every STL below a folder, an interactive 3D view (mouse orbit / pan / zoom, seven render modes,
+eight colour modes, fourteen materials, four light rigs, five terminal pixel modes), model analysis, cut views,
+measuring, repair, and PNG / STL export. Every core function lives in the library so any program can reuse it;
+the terminal parts are a separate adapter library with a reusable Graphicx widget, `stlx::MeshView` (§0.1, D1).
+
+**Status (2026-12-21).** v1.0.0 written in one session: core library (`libstlx`), Graphicx adapter
+(`libstlx-gfx`), `stlview`, four examples, two test programs. **Verified:** 343 checks pass (`make test`: 277 core,
+66 interface), also under AddressSanitizer + UndefinedBehaviorSanitizer (E3); the core loads, analyses and renders
+the five 0.8–2.2 M-triangle models in `../STL` (E2); every source compiles under D3 with no warning. **Not
+verified:** a Linux build (P1); a real terminal session by a person (the screenshots are gfx-snap's emulator, E4).
+
+This file is normative: a change of behaviour, API, file layout or tests is written here first. Where this file and
+the code disagree, the disagreement is a defect to be resolved here first.
+
+**Repository:** github.com/solariun/STLx (not yet created, P6). **Author:** Gustavo Campos. **License:** MIT (D2).
+
+### Changelog
+
+| Date | Change |
+|---|---|
+| 2026-12-21 | **v1.0.0.** Asked by Gustavo: "create another repo, using our Graphics … a terminal based and full featured and rich experience for rendering STL files … All core functionalities and items must be written as a lib on its own, so it can be reused by anyone"; during the work: Graphicx as a submodule with `git submodule sync` / `update --init --recursive` on every `make`; the three (later five) models in `../STL` as test cases; "add color to the STL rendering"; "a browser at the left side so we can see all the STL only files down the directory"; "all the controls for better experience, full featured"; screenshots in the README. Core: `math.h`, `mesh.h`, `stl_io.h`, `analysis.h`, `primitives.h`, `camera.h`, `render.h`, `stlx.h`. Adapter: `stlx/gfx/gfx.h` (`toImage`, `printMesh`, `MeshView`). App: `app/browser.*`, `app/viewer.*`, `app/main.cpp`. Tests `tests/test_core.cpp`, `tests/test_view.cpp`; examples `render-ppm`, `analyze`, `print`, `viewer`; `tools/screenshots.sh`; `models/` (six generated shapes). Defects found by the tests and fixed before the first commit: upper-case `SOLID` files were taken for binary; a file holding only `solid` was accepted; lines drew slightly different pixels depending on how rows were shared between threads (now clipped to the screen, not the band); the help text opened scrolled to its end; UBSan found float-to-int overflows in pixel bounds of geometry next to the eye (now clamped first). |
+
+### How to read this document
+
+§0 decisions, §1 files and build, §2 requirements (**R**), §3 architecture, §4–§8 each part as built, §9 evidence
+(**E**), §10 open problems (**P**), §11 glossary. "As built" means read from the code on 2026-12-21.
+
+## 0. Decisions
+
+### 0.1 The layers
+
+```
+ core (libstlx)          math.h mesh.h stl_io.h analysis.h      no dependencies: C++11 standard library,
+                         primitives.h camera.h render.h         POSIX file calls, std::thread
+ adapter (libstlx-gfx)   stlx/gfx/gfx.h                         + Graphicx: toImage, printMesh, MeshView
+ application (stlview)   app/browser app/viewer app/main        + Graphicx widgets, layouts, actions, forms
+```
+
+A layer uses only the layers above it. A program that only needs to read, check or render STL links `libstlx`
+alone (`examples/render-ppm.cpp`, `examples/analyze.cpp` prove it at every build).
+
+### 0.2 Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **The core knows nothing about terminals.** It renders into a `Framebuffer` (RGB + depth + triangle id); the adapter turns that into Graphicx cells. | "All core functionalities … a lib on its own, so it can be reused by anyone": the renderer serves GUIs, servers, thumbnails and tests too. |
+| D2 | **MIT**, like Graphicx. | Reusable by anyone, GPL projects included. |
+| D3 | **Strict C++11**: `-std=c++11 -pedantic-errors -Werror=c++14-extensions -Werror=c++17-extensions -Wall -Wextra`, no warning. | The owner's rule for every project. |
+| D4 | **Graphicx as a git submodule** at `external/Graphicx`; every `make` runs `git submodule sync --recursive` and `git submodule update --init --recursive` first (`make UPDATE=0` skips it; a failed update warns and builds with what is there); Graphicx's sources are compiled into `build/libgraphicx.a`. | Gustavo: "use Graphicx as submodule, also on make add git submodule sync and update --init --recursive"; the same scheme as nanoemu. |
+| D5 | **Indexed meshes, welded on load** (bit-exact corners share a vertex; `weld(tolerance)` for near ones). | Edges, shells, smooth normals and watertightness need shared vertices; STL itself stores a triangle soup. |
+| D6 | **Deferred software rendering, banded across every core.** Vertices are transformed once; the raster stage writes only depth, triangle id and barycentrics; each pixel is shaded once afterwards; every stage splits the image into row bands, one thread each; results do not depend on the number of threads (tested, E1). | Real models have millions of triangles (the five in `../STL`: 0.8–2.2 M), mostly smaller than a pixel at terminal resolution: shading per triangle would waste nearly all the work. |
+| D7 | **Interaction stays smooth on huge meshes**: `MeshView` renders only when something changed, supersamples when idle, and while the mouse moves it renders one sample per pixel from a vertex-clustered proxy (`simplify`, default above 250 000 triangles). | 1–2 M triangles take 130–210 ms a frame at full quality on 8 cores (E2); the proxy keeps orbiting responsive. |
+| D8 | **Files are untrusted.** Binary counts are checked against the file size before allocating; NaN / infinite corners are skipped (or refused); a triangle limit; ASCII parse errors name the line; writes are atomic (temporary file + rename). | STL files come from anywhere (downloads, generators); Graphicx's D13 applies. |
+| D9 | **Z is up** (the STL / 3D printing convention); `--up y` / `x` and the Tools menu rotate models made the other way. Views follow CAD: front looks along +Y, right along −X, top down −Z. | Slicers and CAD tools agree on it. |
+| D10 | **Colour has two independent choices**: the render mode (how geometry looks) and the colour mode (where colour comes from); materials are named presets with base, back-face colour, ambient, specular, shininess and metal; lighting is computed in linear light and written as sRGB. | Gustavo: "also add color to the STL rendering"; plain STL has no colour, so the colour must come from analysis (height, slope, shells, overhangs, normals, depth) or from materials; files that do carry colours (VisCAM / Materialise) show them. |
+| D11 | **The browser shows only STL files and only folders that hold them** (at any depth), with sizes; hidden and build / dependency folders are skipped; the scan is bounded (depth 10, 60 000 entries) and does not follow links. | Gustavo: "a browser at the left side so we can see all the STL only files down the directory". |
+| D12 | **Every key is also a menu item** (Graphicx actions), every setting is also in the settings form, and both edit one set of variables (`Settings`), copied into the view before each frame. | Gustavo: "all the controls for better experience, full featured"; Graphicx D7 ("all keys must have at least a mouse button"). |
+| D13 | **Loading, analysis, up-axis changes, repairs and placing on the bed run on a background thread**; the view keeps showing the previous mesh until the new one is ready; a newer open request replaces a queued one. | A 100 MB file takes about 0.7 s to load and analyse (E2): the interface must not stop. |
+| D14 | **Screenshots are real**: `tools/screenshots.sh` runs `stlview` through Graphicx's `gfx-snap` (pseudo-terminal + terminal emulator) on the models in `$MODELS` (default `../STL`, else the built-in shapes). The browser shows the home directory as `~`. | Gustavo: "on the readme also add screenshots"; no user name in published pictures. |
+
+## 1. Files and build
+
+| Path | Contents |
+|---|---|
+| `include/stlx/math.h`, `src/math.cpp` | `Vec3`, `Vec4`, `Mat4`, `Box3`, `Ray`, `Color`, `intersect` |
+| `include/stlx/mesh.h`, `src/mesh.cpp` | `Mesh`, `Tri`: building with welding, normals, bounds, transform, centre, bed, flip, weld, degenerate / unused removal, append, revision |
+| `include/stlx/stl_io.h`, `src/stl_io.cpp` | `loadStl`, `loadStlFromMemory`, `encodeStl`, `saveStl`, `detectStlFormat`, `StlInfo`, `LoadOptions` |
+| `include/stlx/analysis.h`, `src/analysis.cpp` | `EdgeList`, `MeshStats` / `analyze`, `isOverhang`, `labelShells`, `orientConsistently`, `repair`, `cornerNormals`, `simplify`, `sliceZ` |
+| `include/stlx/primitives.h`, `src/primitives.cpp` | box, sphere, cylinder, cone, torus, gear; `makePrimitive(name)` |
+| `include/stlx/camera.h`, `src/camera.cpp` | `Camera` (orbit, pan, zoom, roll, views, frame, rays), `View` |
+| `include/stlx/render.h`, `src/render.cpp` | `Renderer`, `Framebuffer`, `RenderOptions`, `RenderMode`, `ColorMode`, `Colormap`, `LightRig`, `Material`, `colormap`, `pick`, `project` |
+| `include/stlx/stlx.h` | the core umbrella header, `STLX_VERSION` |
+| `include/stlx/gfx/gfx.h`, `src/gfx/gfx.cpp` | `toImage`, `cellPixels`, `printMesh`, `MeshView` (needs Graphicx) |
+| `app/browser.*` | `FileBrowser` (a Graphicx `TreeView`), `findStlFiles`, `isStlName`, `humanSize` |
+| `app/viewer.*` | `Viewer` (the interactive program), `Settings` |
+| `app/main.cpp` | the command line (§8) |
+| `examples/` | `render-ppm`, `analyze` (core only), `print`, `viewer` (adapter) |
+| `tests/` | `test_core.cpp` (core, no Graphicx), `test_view.cpp` (adapter + app offscreen) |
+| `tools/screenshots.sh` | the README's pictures (D14) |
+| `models/` | six generated sample shapes (`make models`) |
+| `docs/img/` | screenshots |
+| `external/Graphicx` | the Graphicx submodule (D4) |
+
+**Make targets:** `make` (libraries, `bin/stlview`, examples), `make lib` (only `build/libstlx.a`), `make test`,
+`make models`, `make screenshots`, `make install` (`PREFIX`, `DESTDIR`), `make clean`. Variables: `GRAPHICX`,
+`UPDATE=0`, `CXX`, `CXXFLAGS`.
+
+## 2. Requirements
+
+**R1 Build.** R1.1 Strict C++11 (D3). R1.2 The core needs nothing but the C++ standard library, POSIX file calls
+and threads. R1.3 macOS and Linux. R1.4 Graphicx through the submodule, updated by `make` (D4).
+
+**R2 Files.** R2.1 Read binary and ASCII STL, detected by content (a binary header starting with "solid" is still
+binary when the size matches), keywords in any case, several solids per ASCII file. R2.2 Read VisCAM and
+Materialise per-facet colours. R2.3 Write binary (with colours) and ASCII, atomically. R2.4 Hostile files (D8):
+no allocation beyond what the file can hold, no crash on any bytes (fuzzed in the tests), errors with a reason.
+
+**R3 Analysis.** Counts (triangles, vertices, edges), bounds and size, surface area, signed volume, centre of mass
+and area centroid, shells, open / non-manifold / inconsistently wound edges, watertightness, outward orientation,
+Euler characteristic and genus, degenerate triangles, stored normals that disagree with the winding, edge
+lengths, overhang area for a given angle (bed faces excluded), a one-line verdict.
+
+**R4 Edits and repair.** Transform (mirrors keep outward winding), centre, place on bed, flip, weld with tolerance,
+remove degenerate and unused, orient consistently and outward per shell, simplify, append, slice at a height.
+
+**R5 Rendering.** R5.1 Render modes: shaded (smooth with a crease angle), flat, shaded + wire, hidden line
+(feature edges + silhouettes on paper surfaces), wireframe (depth-cued, open edges red), points, x-ray. R5.2
+Colour modes: material, file colours, normals, height, depth, slope, shells, overhang. R5.3 Six colormaps, fourteen
+materials, four light rigs, intensity and exposure. R5.4 Screen-space ambient occlusion, outlines, feature edges,
+floor grid, floor shadow, bounding box, world axes, back-face culling, a cut plane on any axis with the inside in
+the back colour, a highlighted triangle, gradient background. R5.5 Any pixel aspect (terminal cells). R5.6
+Perspective and orthographic cameras with near-plane clipping (a camera inside the model works). R5.7 Picking (the
+triangle and the exact point under a pixel) and projection of world points. R5.8 Output independent of the thread
+count (D6).
+
+**R6 Terminal adapter.** A framebuffer as a Graphicx `Image`; a mesh printed as terminal text in any pixel mode and
+colour mode; `MeshView` (D7): mouse orbit / pan / zoom / pick / double-click focus, keys, turntable, axis gizmo,
+statistics overlay, measuring between two picked points, offscreen pictures of any size, theme colours.
+
+**R7 Application.** R7.1 Layout: menu bar with shortcut buttons, STL browser (D11), 3D view, model information,
+settings form in collapsible sections, status bar; panels resized by dragging, hidden with F2 / F3 / F11. R7.2
+Every function is a key and a menu item (D12) and the help screen lists them. R7.3 Background jobs (D13) with a
+spinner in the status bar. R7.4 Export the view as a 1920 × 1080 PNG (3× supersampled), the whole screen as PNG,
+the mesh as STL. R7.5 Batch modes on the command line (§8).
+
+**R8 Documentation.** Every public declaration commented in its header; README with screenshots and the library
+API; this file.
+
+## 3. Architecture
+
+```
+ file ──loadStl──▶ Mesh (welded) ──analyze──▶ MeshStats            (background thread in stlview)
+                     │
+                     ├──Renderer.render(camera, options)──▶ Framebuffer ──toImage──▶ gfx::Image
+                     │       1 vertices → clip space          (chunks on every core)        │
+                     │       2 raster: depth, id, barycentrics (row bands)                    ▼
+                     │       3 ambient occlusion (bands)                     Painter::image(PixelMode)
+                     │       4 shading (bands)                                               │
+                     │       5 outlines, shadow, lines (bands)                               ▼
+                     └──simplify──▶ proxy Mesh (while moving)                     Graphicx Surface → terminal
+```
+
+`Renderer` caches what depends only on the mesh (corner normals for a crease angle, the edge list, feature edges,
+shells), keyed by the mesh's address and `revision()`.
+
+## 4. Core library, as built
+
+**Mesh.** `addTriangle(a, b, c[, fileNormal[, colour]])` welds bit-exact corners through a hash table (−0 = +0),
+freed by `finishBuilding()`; `addVertex` / `addTriangle(i, j, k)` build indexed meshes directly. Every change
+recomputes normals and bumps `revision()`; `touch()` after editing the public vectors.
+
+**STL I/O.** Binary when `84 + 50 × count == size`; else ASCII when the text starts with `solid` (any case) followed
+within 4 KB by `facet` or `endsolid`; a "solid" start with control bytes is binary. ASCII numbers through `strtod`;
+words cut at 256 bytes. Facets with NaN / infinite corners are skipped and counted (`StlInfo::skipped`), zero-area
+facets dropped and counted (`degenerate`) unless `keepDegenerate`. Binary output never starts its header with
+"solid"; colours written VisCAM style (bit 15 + RGB 5-5-5). `saveStl` writes `path.XXXXXX` (mkstemp), `fchmod 0644`,
+renames.
+
+**Analysis.** `EdgeList::build` sorts the 3n half-edges by vertex pair (faster than hashing at millions of
+triangles); an edge with one triangle is open, with three or more non-manifold, two running the same direction
+inconsistent. Volume and centroids are summed about the box centre (precision far from the origin). Shells: union-
+find over vertices joined by triangles. Genus `(2 − χ) / 2` for a watertight single shell. Overhang: the normal
+within `90° − angle` of straight down (`n.z < −cos(angle)`) and the triangle's lowest corner above the bed (min z +
+0.01 % of the diagonal). `orientConsistently`: flood fill per shell across manifold edges, then shells that are
+closed with negative volume are turned inside out. `simplify`: a grid of about √(target / 5) cells along the
+longest side, each cell's vertices averaged, collapsed triangles dropped.
+
+**Camera.** Eye direction from the target: `(sin yaw · cos pitch, −cos yaw · cos pitch, sin pitch)`; the up vector is
+built perpendicular (no singularity at the poles), then rolled. `frame` fits the box's projected corners with
+`fill` (0.85) of the view and sets near / far around the bounding sphere (3 radii, so grid and axes fit).
+
+**Renderer.** Clip space via one view-projection matrix; triangles fully outside a frustum side are skipped;
+triangles crossing the near plane are clipped (Sutherland–Hodgman on `z ≥ −w`, carrying barycentrics). Raster:
+edge functions over the bounding box clipped to the band, NDC depth test, perspective-correct barycentrics (λ / w).
+Shading: Blinn–Phong per light, hemisphere ambient (sky / ground by normal z), AO multiplying ambient fully and
+diffuse partly, metal highlights tinted by the base colour, a soft shoulder instead of clipping, sRGB tables in
+and out. AO: 16 samples (8 directions × 2 radii, radius = 1/40 of the smaller side) of linear depth, occlusion where a
+neighbour is nearer by 2–100 % of 12 % of the model radius. Outlines: a 4-neighbour depth jump over 6 % of the radius
+or the background. Shadow: every triangle (strided above 400 000) flattened onto the floor, where the floor is
+visible, softened 3 × 3, darkening background pixels by up to 50 %; skipped when the eye is below the floor. Lines:
+clipped to the near plane and the screen, DDA, depth-tested in linear depth with a 0.2 % + 0.4 %-of-radius bias,
+alpha-blended in linear light. Grid: a "nice" step (1 / 2 / 5 × 10ⁿ) giving at most one line per 12 pixels over
+1.3 × the model's footprint, every fifth line brighter.
+
+## 5. Terminal adapter, as built
+
+`cellPixels`: pixels per cell from Graphicx's `pixelsPerCell`, pixel aspect `(1 / across) / (2 / down)` (half
+blocks and braille 1, quadrants 0.5). `MeshView::draw` compares a snapshot of camera, options, pixel mode, size and
+mesh revision with the last render's and renders only on a difference or a change of quality (supersampling 1 while
+moving or spinning and `supersample` otherwise; proxy on / off). The image is drawn with `Filter::Box` when
+supersampled, `Nearest` otherwise. Moving lasts 0.35 s after the last input. Mouse: left drag orbits (a full width =
+360°, a full height = 180°), right / middle / Shift+left drag pans, wheel zooms by 1.15, a click (press and release
+without movement) picks, a second click within 0.4 s on the same cell sets the orbit target to the point. The gizmo
+is a braille triad 9 × 5 cells bottom left, nearest axis drawn last; measurements are projected markers, a dotted
+line and the distance label.
+
+## 6. The browser, as built
+
+`walk` recurses with `opendir`/`lstat` (links never followed), skipping names that start with `.` and
+`node_modules`, `__pycache__`, `build`, `Library`, `venv`, `target`, `DerivedData`; at most depth 10 and 60 000
+entries (`truncated()`, shown as "+" after the count). The tree holds folders only on the path to a file
+(`▸ name/`, expanded), files as `name  size`; the open file is drawn in yellow and selected. Enter, → or a click on
+the selected file opens it; Backspace browses the parent folder; `.` rescans; `n` / `N` open the next / previous file
+(wrapping).
+
+## 7. The viewer, as built
+
+Layout: `column(menu fit, split(browser | split(view | split(info / settings))), status 1)`; the panes collapse
+with `showIf`, the splitters keep their fractions (browser 20 %, view 72 % of the rest, info 42 % of the side).
+
+Keys (each is also a menu item; `?` / F1 lists them): **File** Ctrl+O open path, F2 browser, n / N next / previous,
+F5 reload, s export PNG, S save screen, Ctrl+S save STL (a name ending `.ascii.stl` writes ASCII), q quit. **View**
+1–8 front, back, left, right, top, bottom, iso, iso-back; f / 0 fit; r reset; v orthographic; a turntable; + / −
+zoom; F3 side panel; F11 / Z model only; \` statistics; Esc keys to the view. **Render** m / M mode, x pixel mode, Q
+quality, l lights, * / / brighter / darker, o occlusion, u outlines, e edges, g grid, h shadow, b bounds, A axes, G
+gizmo, B cull. **Colour** c / C colour mode, k / K material, j colormap, t theme. **Tools** d measure, D clear, \\
+cut, \| cut axis, < / > move the cut, F flip it, y up axis, p place on bed, R repair, O overhangs. In the 3D view:
+arrows orbit, Shift+arrows pan, [ / ] roll.
+
+Settings form sections: View (render, pixels, quality, orthographic, field of view, turntable, spin speed, gizmo,
+statistics), Colour (mode, material, colormap, theme), Light (rig, intensity, exposure, occlusion and strength,
+outlines, smoothing angle), Scene (grid, shadow, bounds, axes, edges and their angle, culling), Cut (on, axis,
+position, flip), Model (up axis, overhang angle, Repair, On bed, PNG, Save STL).
+
+Information panel: name, format and file size, load time, triangles, vertices, size, volume, area, shells, verdict
+(green when watertight, consistent and outward), genus, bad normals, degenerate triangles, overhang share, centre
+of mass, bounds, file colours. Status bar: file (or a spinner and the running job), the last pick (triangle,
+position, normal), mode, material or colour mode, pixel mode, render time.
+
+## 8. Command line
+
+`stlview [options] [file.stl | folder]` — no output option: the viewer (needs a terminal). `--print` (into the
+terminal; `--size CxR`, `--256`), `--png FILE` (`--size WxH`, 2× supersampled), `--info`, `--save FILE` (`--ascii`)
+do their job and exit. Model: `--generate NAME`, `--up z|y|x`, `--repair`, `--bed`. Look: `--mode`, `--color`,
+`--material`, `--colormap`, `--light`, `--pixels`, `--view`, `--theme`, `--ortho`, `--edges`, `--bounds`, `--axes`,
+`--no-grid`, `--no-shadow`, `--no-ao`, `--no-outline`, `--no-browser`, `--no-panel`. Exit status 0, 1 (a file
+error), 2 (usage).
+
+## 9. Evidence
+
+| # | What | Result |
+|---|---|---|
+| E1 | `make test` | test-core 277 checks, test-view 66 checks, 0 failed (2026-12-21). Covers: math and inverse; all primitives watertight, consistent, outward, single-shell, with exact box volume / area / Euler / genus and sphere / torus volumes within 1–2 %; binary and ASCII round trips (welding restored, volumes equal); "solid" headers on binary files; VisCAM and Materialise colours and colour round trip; upper-case and multi-solid ASCII; oversize counts, truncation, NaN / ∞, limits, degenerate facets, quads, missing numbers; 200 rounds of random bytes; holes, shells, flips fixed, inside-out fixed, mirror transform, welding a jittered soup, overhang area, corner normals, slicing, simplification, edge lists, edits; camera views, framing (every corner inside, both projections), rays, zoom, pitch clamp; renderer coverage, lighting, picking, projection, culling, cut (40–60 % left), identical output on 1 and 7 threads, every mode × colour mode, names, materials, empty mesh, zero framebuffer, camera inside the model, PPM, downsampling, file colours. Interface: printing in two pixel and colour modes, pixel geometry, MeshView render / pick / drag / wheel / keys / offscreen picture / two-click measure; the browser (hidden folders, folders without STL, case, neighbours); the viewer: load in the background, panels and menu shown, verdict, keys for mode, colour, pixels, material, grid, views, next file, model-only toggle, help open / close, cut and its position, up axis (axes swapped), place on bed, repair, a shown primitive, a missing file, every non-file action run, tiny terminals. |
+| E2 | `STLX_MODELS=../STL ./bin/test-core`, Apple M-series, 8 threads | All five Meshy AI models load, analyse and render (320 × 200): Obsidian King 816 923 triangles (92 ms), Black Purple Scale Dragon 1 160 635 (126 ms), Violet Wraith 1 386 700 (175 ms), The One Ring 1 494 851 (164 ms), Water Breathing Warrior 2 152 719 (208 ms). Loading + analysis in stlview: 0.24–0.36 s for the 39–55 MB files, 0.6–0.7 s for the 103 MB one. None of the five is watertight (3–45 open edges; some non-manifold), which the verdict reports. |
+| E3 | Both test programs built with `-fsanitize=address,undefined` | 277 + 66 checks pass with no report (2026-12-21). The first run found float-to-int overflows in the pixel bounds of lines and triangles very close to the eye; pixel bounds are now clamped in float before conversion (`floorPx` / `ceilPx`). |
+| E4 | `make screenshots` | Ten pictures in `docs/img/`, each what stlview drew in a 100–160 column pseudo-terminal (gfx-snap). |
+
+## 10. Open problems
+
+| # | Problem |
+|---|---|
+| P1 | Not built on Linux yet (only macOS / clang). The code uses only POSIX calls, std::thread and the Graphicx layer. |
+| P2 | Wireframe and shaded + wire draw every edge: at 2 M triangles that is ~3 M lines a frame (seconds). A cap or the proxy for edges would help. |
+| P3 | Picking on the proxy (while moving) reports the position but not the triangle index. |
+| P4 | No OBJ / 3MF / PLY input. STL only, by design for v1. |
+| P5 | Ambient occlusion and outlines are tuned on the model radius; very thin or very deep scenes may want their own controls in the form. |
+| P6 | The GitHub repository does not exist yet; the submodule URL points at the public Graphicx. |
+
+## 11. Glossary
+
+**Shell**: a connected part of a mesh. **Watertight**: every edge shared by exactly two triangles. **Consistent**:
+neighbouring triangles run their shared edge in opposite directions. **Outward**: positive signed volume.
+**Feature edge**: two triangles meeting at more than the feature angle. **Silhouette**: an edge between a triangle
+facing the eye and one facing away. **Overhang**: a downward face steeper than the overhang angle, not on the bed.
+**Proxy**: the simplified copy drawn while moving. **Pixel mode**: how Graphicx packs pixels in a cell (half blocks
+1 × 2, quadrants 2 × 2, braille 2 × 4).
