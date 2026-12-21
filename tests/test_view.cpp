@@ -385,13 +385,19 @@ static void testViewer(const std::string& dir) {
         screen.type("L");
         v.tick();
         CHECK(!v.view().options.layerPreview);
+        screen.frame();
+        std::string plain = screen.text();
         screen.type("X");
         v.tick();
         screen.frame();
         CHECK(v.view().options.showObjects);
+        CHECK(screen.text() != plain);  // the boxes show at once, without moving the model
         screen.type("X");
         v.tick();
+        screen.frame();
         CHECK(!v.view().options.showObjects);
+        // The same picture again (the status bar's render time may differ).
+        CHECK(screen.text().substr(0, screen.text().rfind('\n')) == plain.substr(0, plain.rfind('\n')));
     }
     // A missing file: a notice, the model stays.
     v.open(dir + "/nope.stl");
