@@ -132,6 +132,14 @@ struct Segment {
 };
 // The segments where the plane z = height cuts the mesh.
 std::vector<Segment> sliceZ(const Mesh& mesh, float height);
+// Layers of a print: the box sliced every `layerHeight` from its bottom.
+struct LayerInfo {
+    int index;      // 1 = the first layer
+    int count;      // layers in all
+    float bottom, top;
+};
+// Layer `index` (1 = first; 0 or past the end = the last; clamped).
+LayerInfo layerAt(const Box3& bounds, float layerHeight, int index);
 
 }  // namespace stlx
 

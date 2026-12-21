@@ -421,4 +421,18 @@ std::vector<Segment> sliceZ(const Mesh& mesh, float h) {
     return out;
 }
 
+LayerInfo layerAt(const Box3& b, float h, int index) {
+    LayerInfo li;
+    float height = b.empty() ? 0 : b.max.z - b.min.z;
+    if (!(h > 0)) h = 0.2f;
+    double n = std::ceil(height / h - 1e-4);
+    li.count = n < 1 ? 1 : (n > 1e8 ? 100000000 : static_cast<int>(n));
+    li.index = index <= 0 || index > li.count ? li.count : index;
+    float base = b.empty() ? 0 : b.min.z;
+    li.top = std::min(base + li.index * h, base + height);
+    li.bottom = std::max(base, li.top - h);
+    if (li.index == li.count) li.top = base + height;
+    return li;
+}
+
 }  // namespace stlx

@@ -327,12 +327,64 @@ static void testViewer(const std::string& dir) {
         v.tick();
         CHECK(!v.writeOpenFile(err));
     }
+    // Slicer preview and object boxes on the sample assembly.
+    {
+        stlx::Mesh as;
+        stlx::makePrimitive("assembly", as);
+        v.show(as, "assembly");
+        v.tick();
+        screen.frame();
+        CHECK(screen.contains("Groups") && screen.contains("2: drive"));
+        CHECK(!v.view().options.layerPreview);
+        screen.type("L");
+        v.tick();
+        screen.frame();
+        CHECK(v.view().options.layerPreview && v.layer().index == v.layer().count);
+        int n = v.layer().count;
+        screen.key(gfx::terminal::KeyEscape);  // keys to the 3D view
+        v.trigger("slice.down");
+        v.tick();
+        CHECK(v.layer().index == n - 1);
+        v.trigger("slice.down10");
+        v.tick();
+        CHECK(v.layer().index == n - 11);
+        v.trigger("slice.first");
+        v.tick();
+        CHECK(v.layer().index == 1);
+        float z1 = v.view().options.layerZ;
+        CHECK(std::fabs(z1 - (v.mesh()->bounds().min.z + 0.2f)) < 1e-4);
+        v.trigger("slice.up");
+        v.tick();
+        CHECK(v.layer().index == 2 && v.view().options.layerZ > z1);
+        v.trigger("slice.last");
+        v.tick();
+        CHECK(v.layer().index == n);
+        // A layer asked for by number (as --layer does).
+        v.settings().layer = 7;
+        v.tick();
+        CHECK(v.layer().index == 7 && v.settings().layer == 0);
+        // Layer height changes the count.
+        v.settings().layerHeight = 0.4;
+        v.tick();
+        CHECK(std::abs(v.layer().count - (n + 1) / 2) <= 1);
+        v.settings().layerHeight = 0.2;
+        screen.type("L");
+        v.tick();
+        CHECK(!v.view().options.layerPreview);
+        screen.type("X");
+        v.tick();
+        screen.frame();
+        CHECK(v.view().options.showObjects);
+        screen.type("X");
+        v.tick();
+        CHECK(!v.view().options.showObjects);
+    }
     // A missing file: a notice, the model stays.
     v.open(dir + "/nope.stl");
     v.waitIdle();
     v.tick();
     screen.frame();
-    CHECK(v.mesh() && v.mesh()->name == "torus");
+    CHECK(v.mesh() && v.mesh()->name == "assembly");
     // Every action runs without trouble (dialogs opened by some are closed).
     const std::vector<std::unique_ptr<Action> >& all = v.app().actions().all();
     size_t n = 0;

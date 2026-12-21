@@ -192,6 +192,34 @@ std::vector<std::string> primitiveNames() {
     return std::vector<std::string>(n, n + 6);
 }
 
+Mesh makeAssembly() {
+    // (The primitives are centred on the origin; each is lifted to z = 0.)
+    // Group "drivetrain": two gears and a shaft through the big one's bore.
+    Mesh drive = makeGear(18, 25, 8, 6);
+    drive.transform(Mat4::translate(Vec3(0, 0, 4)));
+    Mesh small = makeGear(12, 16, 8, 4);
+    small.transform(Mat4::translate(Vec3(43, 0, 4)));
+    Mesh shaft = makeCylinder(5, 30, 32);
+    shaft.transform(Mat4::translate(Vec3(0, 0, 15)));
+    drive.append(small);
+    drive.append(shaft);
+    drive.name = "drivetrain";
+    // Group "blocks": a box with a ball resting on it, and a cone.
+    Mesh blocks = makeBox(Vec3(30, 30, 20));
+    blocks.transform(Mat4::translate(Vec3(-60, 0, 10)));
+    Mesh ball = makeSphere(10, 32, 16);
+    ball.transform(Mat4::translate(Vec3(-60, 0, 30)));
+    Mesh cone = makeCone(12, 30, 32);
+    cone.transform(Mat4::translate(Vec3(-60, 40, 15)));
+    blocks.append(ball);
+    blocks.append(cone);
+    blocks.name = "blocks";
+    drive.append(blocks, true);
+    drive.placeOnBed();
+    drive.name = "assembly";
+    return drive;
+}
+
 bool makePrimitive(const std::string& name, Mesh& out) {
     if (name == "box") out = makeBox(Vec3(40, 30, 20));
     else if (name == "sphere") out = makeSphere(20);
@@ -199,6 +227,7 @@ bool makePrimitive(const std::string& name, Mesh& out) {
     else if (name == "cone") out = makeCone(20, 40);
     else if (name == "torus") out = makeTorus(20, 7);
     else if (name == "gear") out = makeGear(18, 25, 8, 6);
+    else if (name == "assembly") out = makeAssembly();
     else return false;
     out.name = name;
     return true;

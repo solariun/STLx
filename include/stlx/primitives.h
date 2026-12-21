@@ -26,6 +26,10 @@ Mesh makeCone(float radius, float height, int segments = 48);
 Mesh makeTorus(float majorRadius, float minorRadius, int segments = 64, int sides = 24);
 // A spur gear plate: `teeth` teeth, outer radius, thickness, with a bore.
 Mesh makeGear(int teeth, float radius, float thickness, float boreRadius);
+// A small scene of two groups (for groups and objects): "drivetrain" (two
+// gears and a shaft) and "blocks" (a box, a ball on it, a cone); six
+// objects, on the bed.  makePrimitive("assembly") gives it too (it is not
+// in primitiveNames(): it is not one closed shape).
 
 // The names makePrimitive accepts: box, sphere, cylinder, cone, torus, gear.
 std::vector<std::string> primitiveNames();

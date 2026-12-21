@@ -7,7 +7,8 @@ view: drag with the mouse to orbit, pan and zoom. It offers seven render modes, 
 materials, four light setups and five ways of drawing pixels in a terminal. A side panel shows the model's checks
 and settings: whether it is watertight, its volume and shells, overhangs, cut views, measurements and repair. It can also
 find the best way to lay the model on a 3D printer's bed, show where support would go, and save that position into
-the file.
+the file. A slicer preview steps through the print layer by layer, and coloured boxes mark every object and every
+group in the file.
 Every function has a key and a menu item. Large models stay smooth: the five test models have 0.8 to 2.2 million
 triangles, and each frame takes 90 to 210 ms at full quality on 8 cores.
 
@@ -23,6 +24,7 @@ checks, repairs and renders meshes into a plain RGB framebuffer. **libstlx-gfx**
 | ![normals in braille](docs/img/ring-normals.png) Normals colour mode, braille pixels | ![x-ray](docs/img/wraith-xray.png) X-ray mode |
 | ![hidden line](docs/img/king-hidden.png) Hidden-line mode in braille | ![gear with edges](docs/img/gear-overhang.png) Built-in gear, steel material, feature edges |
 | ![best print orientation](docs/img/orient.png) Best print orientation (`P`): overhangs and the support footprint in red | ![wireframe overlay](docs/img/torus-wire.png) Wireframe overlay (`w`) on the shaded view |
+| ![slicer preview](docs/img/layers.png) Slicer preview (`L`): layer 140 of 250, the cross-section in orange | ![objects and groups](docs/img/objects.png) Object boxes (`X`): one colour per object, dashed white per group |
 | ![menus](docs/img/menu.png) The Colour menu | |
 | ![help](docs/img/help.png) Help, listing every key | |
 
@@ -50,7 +52,7 @@ offline without that step, run `make UPDATE=0`.
 | `make` | `build/libstlx.a`, `build/libstlx-gfx.a`, `bin/stlview`, the examples |
 | `make lib` | only the core library, without Graphicx |
 | `make test` | runs `bin/test-core` (277 checks) and `bin/test-view` (66 checks) |
-| `make models` | writes six sample shapes to `models/` |
+| `make models` | writes seven sample models to `models/` (six shapes and a two-group assembly) |
 | `make screenshots` | regenerates `docs/img/` (the `MODELS` folder defaults to `../STL`) |
 | `make install` | headers, libraries and `stlview` under `PREFIX` (default `/usr/local`) |
 
@@ -81,14 +83,33 @@ the sliders in the settings.
 |---|---|
 | **File** | Ctrl+O open · F2 browser · n / N next / previous file · F5 reload · s PNG of the view (1920 × 1080) · S PNG of the screen · Ctrl+S save STL · W save position to file · q quit |
 | **View** | 1–8 front, back, left, right, top, bottom, iso, iso back · f fit · r reset · v orthographic · a turntable · + / − zoom · arrows orbit · Shift+arrows pan · [ ] roll · F3 side panel · F11 model only · \` statistics |
-| **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · w wireframe overlay · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
+| **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · w wireframe overlay · X object and group boxes · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
 | **Colour** | c / C colour mode · k / K material · j colormap · t theme |
 | **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour · P best print orientation (again: next choice) |
+| **Slice** | L slicer preview · PgUp / } next layer · PgDn / { previous · ) / ( ten layers · Home first · End last |
 
 **Render modes:** shaded, flat, shaded + wire, hidden line, wireframe, points, x-ray.
 **Colour modes:** material, file colours, normals, height, depth, slope, shells, overhang.
 **Wireframe overlay:** `w`, the Wire button or Settings › Scene draws every triangle edge over any render mode, with its own opacity slider.
 **Pixel modes:** quadrants (the default), half blocks, braille, dots, ASCII.
+
+### Slicer preview
+
+Press `L` (or Slice › Slicer preview, or the **Layers** button) to see the model as printed up to one layer.
+Everything above the layer is cut away. The cross-section shows in orange and the current layer is outlined. Printed
+layers show as lines once they are big enough to see, and a faint frame marks the full model. Step through the
+layers with PgUp / PgDn (or `}` / `{`). `)` / `(` move ten layers, and Home / End jump to the first and last. The
+layer height (default 0.2) and the position are in Settings › Slicer. The status bar shows the layer number and its
+height (z). On the command line, use `--layers`, `--layer N` and `--layer-height H`.
+
+### Objects and groups
+
+Press `X` (Render › Object and group boxes, or the **Objects** button) to draw a box around every **object** (each
+separate part of the mesh), each in its own colour. Every **group** also gets a dashed white box, slightly larger,
+around all of its objects. A group is one `solid … endsolid` block of a multi-solid ASCII STL file. The information
+panel lists the object count and the group names, and a click reports the group of the triangle you clicked.
+Multi-solid ASCII files keep their groups when saved as ASCII (binary STL cannot hold groups). Try it with
+`stlview --generate assembly --objects`: six objects in two groups.
 
 ### Best print orientation
 
@@ -130,9 +151,9 @@ stlview model.stl --orient --save model-for-print.stl
 stlview --generate torus --print --size 80x30 --color normals
 ```
 
-Options: `--print`, `--png FILE`, `--info`, `--save FILE` (with `--ascii`), `--size`, `--generate box|sphere|cylinder|cone|torus|gear`,
+Options: `--print`, `--png FILE`, `--info`, `--save FILE` (with `--ascii`), `--size`, `--generate box|sphere|cylinder|cone|torus|gear|assembly`,
 `--up z|y|x`, `--repair`, `--bed`, `--orient`, `--mode`, `--color`, `--material`, `--colormap`, `--light`, `--pixels`,
-`--view`, `--theme`, `--ortho`, `--wire`, `--edges`, `--bounds`, `--axes`, `--no-grid`, `--no-shadow`, `--no-ao`,
+`--view`, `--theme`, `--ortho`, `--wire`, `--objects`, `--layers`, `--layer N`, `--layer-height H`, `--edges`, `--bounds`, `--axes`, `--no-grid`, `--no-shadow`, `--no-ao`,
 `--no-outline`, `--256`, `--no-browser`, `--no-panel`. Run `stlview --help` for the details.
 
 ## Using the library
@@ -176,13 +197,13 @@ int main() {
 | Header | Contents |
 |---|---|
 | `stlx/math.h` | vectors, 4 × 4 matrices, boxes, rays, colours |
-| `stlx/mesh.h` | `Mesh`: an indexed triangle mesh, welded on load; transform, centre, place on bed, weld, clean up |
+| `stlx/mesh.h` | `Mesh`: an indexed triangle mesh, welded on load, with groups (the solids of a file); transform, centre, place on bed, weld, clean up |
 | `stlx/stl_io.h` | `loadStl`, `loadStlFromMemory`, `saveStl`, `encodeStl`: binary and ASCII, VisCAM / Materialise colours, safe on damaged files |
-| `stlx/analysis.h` | `analyze`, edges, shells, overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ` |
+| `stlx/analysis.h` | `analyze`, edges, shells (objects), overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ`, `layerAt` |
 | `stlx/orient.h` | `findPrintOrientations`, `orientForPrint`: the best ways to lay a model on a printer's bed |
 | `stlx/primitives.h` | box, sphere, cylinder, cone, torus, gear |
 | `stlx/camera.h` | orbit camera: views, framing, perspective / orthographic, picking rays |
-| `stlx/render.h` | `Renderer` (multithreaded software rasterizer), `RenderOptions`, modes, materials, colormaps, `pick`, `project` |
+| `stlx/render.h` | `Renderer` (multithreaded software rasterizer), `RenderOptions` (modes, materials, colormaps, layer preview, object boxes), `pick`, `project` |
 
 ### In a Graphicx app
 

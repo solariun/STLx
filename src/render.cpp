@@ -178,7 +178,8 @@ RenderOptions::RenderOptions()
       ambientOcclusion(true), aoStrength(0.6f), outline(true), showEdges(false), showWireframe(false),
       wireOpacity(0.55f), showGrid(true), showShadow(true),
       showBounds(false), showAxes(false), clip(false), clipAxis(0), clipPosition(0.5f), clipFlip(false),
-      overhangAngle(45), background(hexColor(0x2A2F3A)), background2(hexColor(0x0E1014)), edgeColor(hexColor(0x101014)),
+      overhangAngle(45), layerPreview(false), layerHeight(0.2f), layerZ(0), layerColor(hexColor(0xFF8A1E)),
+      showObjects(false), groupColor(hexColor(0xF4F4F4)), maxObjectBoxes(256), background(hexColor(0x2A2F3A)), background2(hexColor(0x0E1014)), edgeColor(hexColor(0x101014)),
       gridColor(hexColor(0x6A7080)), highlightColor(hexColor(0xFFD000)), highlight(-1), threads(0) {
     findMaterial("clay", material);
 }
@@ -378,6 +379,11 @@ struct Renderer::Impl {
     std::vector<std::uint32_t> shellOf;
     size_t shellCount;
     bool haveShells;
+    std::vector<Box3> objectBoxes, groupBoxes;  // per shell / per group
+    bool haveBoxes;
+    std::vector<Segment> contour;  // sliceZ at contourZ
+    float contourZ;
+    bool haveContour;
 
     // per frame
     Mat4 vp, view, proj;
@@ -385,6 +391,7 @@ struct Renderer::Impl {
     Vec3 eye, fwd;
     bool ortho;
     float zn, zf;
+    float viewHeight, tanHalf;  // world height of the view (ortho), tan(fovY / 2)
     std::vector<Vec4> clip;
     std::vector<float> sx, sy;  // screen position per vertex (sy NaN: behind the near plane), for edges
     std::vector<float> ao;
@@ -397,14 +404,14 @@ struct Renderer::Impl {
 
     Impl()
         : mesh(0), rev(0), cornerCrease(-1), haveCorner(false), haveEdges(false), featureAngle(-1), haveFeature(false),
-          shellCount(0), haveShells(false), W(0), H(0), ortho(false), zn(0.1f), zf(100), radius(1), modelNear(0),
+          shellCount(0), haveShells(false), haveBoxes(false), contourZ(0), haveContour(false), W(0), H(0), ortho(false), zn(0.1f), zf(100), viewHeight(1), tanHalf(0.3f), radius(1), modelNear(0),
           modelFar(1), threads(1) {}
 
     void sync(const Mesh& m) {
         if (&m != mesh || m.revision() != rev) {
             mesh = &m;
             rev = m.revision();
-            haveCorner = haveEdges = haveFeature = haveShells = false;
+            haveCorner = haveEdges = haveFeature = haveShells = haveBoxes = haveContour = false;
             corner.clear();
             feature.clear();
             shellOf.clear();
@@ -483,6 +490,13 @@ struct Renderer::Impl {
         bool clipOn = o.clip;
         int axis = o.clipAxis < 0 ? 0 : (o.clipAxis > 2 ? 2 : o.clipAxis);
         float plane = box.min[axis] + (box.max[axis] - box.min[axis]) * clampf(o.clipPosition, 0, 1);
+        bool flip = o.clipFlip;
+        if (o.layerPreview) {  // printed up to the layer: cut above layerZ
+            clipOn = true;
+            axis = 2;
+            plane = o.layerZ;
+            flip = false;
+        }
         float by0 = static_cast<float>(y0), by1 = static_cast<float>(y1);
         size_t count = 0;
         for (size_t i = 0; i < m.triangleCount(); ++i) {
@@ -504,7 +518,7 @@ struct Renderer::Impl {
                 if (std::max(ya, std::max(yb, yc)) < by0 || std::min(ya, std::min(yb, yc)) > by1) continue;
                 CV ca = {a, 0, 0}, cb = {b, 1, 0}, cc = {c, 0, 1};
                 ++count;
-                rasterTriangle(fb, m, o, static_cast<std::uint32_t>(i), ca, cb, cc, y0, y1, clipOn, axis, plane, o.clipFlip);
+                rasterTriangle(fb, m, o, static_cast<std::uint32_t>(i), ca, cb, cc, y0, y1, clipOn, axis, plane, flip);
                 continue;
             }
             // Near-plane clipping (Sutherland-Hodgman on z >= -w).
@@ -528,7 +542,7 @@ struct Renderer::Impl {
             ++count;
             for (int k = 1; k + 1 < n; ++k)
                 rasterTriangle(fb, m, o, static_cast<std::uint32_t>(i), out[0], out[k], out[k + 1], y0, y1, clipOn, axis,
-                               plane, o.clipFlip);
+                               plane, flip);
         }
         if (drawn) *drawn = count;
     }
@@ -646,6 +660,8 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
     I.eye = cam.eye();
     I.fwd = cam.forward();
     I.ortho = cam.orthographic;
+    I.viewHeight = cam.viewHeight();
+    I.tanHalf = std::tan(radians(cam.fovY * 0.5f));
     I.zn = cam.nearPlane;
     I.zf = cam.farPlane;
     {
@@ -796,7 +812,7 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
             const RenderOptions& o = *op;
             Framebuffer& fb = *fp;
             const Impl& I = *ip;
-            Vec3 baseL = toLinear(o.material.base), backL = toLinear(o.material.back);
+            Vec3 baseL = toLinear(o.material.base), backL = toLinear(o.material.back), layerL = toLinear(o.layerColor);
             Vec3 sky(0.95f, 0.97f, 1.0f), ground(0.45f, 0.40f, 0.36f);
             float cosOver = std::cos(radians(o.overhangAngle));
             float zSpan = std::max(I.box.max.z - I.box.min.z, 1e-6f);
@@ -863,7 +879,24 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
                             }
                             break;
                     }
-                    if (!front) albedo = backL;
+                    if (o.layerPreview) {
+                        float h = o.layerHeight > 0 ? o.layerHeight : 0.2f;
+                        if (!front) {
+                            albedo = layerL;  // the inside, seen through the cut: the layer's cross-section
+                        } else if (P.z > o.layerZ - h) {
+                            albedo = albedo + (layerL - albedo) * 0.55f;  // the layer being printed
+                        } else {
+                            // Printed layers, where a layer spans 3+ pixels.
+                            float dist = I.ortho ? 1.0f : std::max(1e-6f, dot(P - I.eye, I.fwd));
+                            float px = (I.ortho ? I.viewHeight : dist * I.tanHalf * 2) / static_cast<float>(I.H);
+                            if (h >= px * 3) {
+                                float f = (P.z - I.box.min.z) / h;
+                                if (f - std::floor(f) < 0.18f) albedo = albedo * 0.78f;
+                            }
+                        }
+                    } else if (!front) {
+                        albedo = backL;
+                    }
                     if (o.highlight >= 0 && static_cast<std::int64_t>(id) == o.highlight) albedo = toLinear(o.highlightColor);
                     float occl = doAOc ? I.ao[k] : 1.0f;
                     float hemi = 0.5f + 0.5f * N.z;
@@ -932,7 +965,8 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
         Framebuffer* fp = &fb;
         float cosOver = std::cos(radians(o.overhangAngle)), bedTol = I.radius * 2e-4f;
         bool shadowOn = o.showShadow;
-        bands(H, threads, [ip, mp, fp, floorZ, W, supports, shadowOn, cosOver, bedTol](int y0, int y1) {
+        float cutZ = o.layerPreview ? o.layerZ : std::numeric_limits<float>::max();  // not printed yet: no shadow
+        bands(H, threads, [ip, mp, fp, floorZ, W, supports, shadowOn, cosOver, bedTol, cutZ](int y0, int y1) {
             const Mesh& m = *mp;
             Framebuffer& fb = *fp;
             // Every triangle flattened on the floor; stride through huge
@@ -942,6 +976,7 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
             size_t step = m.triangleCount() > 400000 ? m.triangleCount() / 400000 + 1 : 1;
             for (size_t i = 0; i < m.triangleCount(); ++i) {
                 const Tri& t = m.triangles[i];
+                if (m.vertices[t.a].z > cutZ && m.vertices[t.b].z > cutZ && m.vertices[t.c].z > cutZ) continue;
                 unsigned char bit = shadowOn && i % step == 0 ? 1 : 0;
                 if (supports && m.normals[i].z < -cosOver &&
                     (m.vertices[t.a].z + m.vertices[t.b].z + m.vertices[t.c].z) / 3.0f > floorZ + bedTol)
@@ -1067,6 +1102,71 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
         for (int i = 0; i < 12; ++i) {
             L l = {I.box.corner(e[i][0]), I.box.corner(e[i][1]), hexColor(0x40C0FF), 0.8f, false};
             lines.push_back(l);
+        }
+    }
+    if (o.layerPreview && mesh.triangleCount()) {
+        // The layer's outline, and the whole model's box as a faint frame.
+        if (!I.haveContour || I.contourZ != o.layerZ) {
+            // Just under the top, so a layer ending on a flat face still cuts it.
+            float h = o.layerHeight > 0 ? o.layerHeight : 0.2f;
+            I.contour = sliceZ(mesh, o.layerZ - std::min(h * 0.01f, I.radius * 1e-5f));
+            I.contourZ = o.layerZ;
+            I.haveContour = true;
+        }
+        Color lc = mix(o.layerColor, color(255, 255, 255), 0.45f);
+        for (size_t i = 0; i < I.contour.size(); ++i) {
+            L l = {I.contour[i].a, I.contour[i].b, lc, 1, true};
+            lines.push_back(l);
+        }
+        static const int e[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        for (int i = 0; i < 12; ++i) {
+            L l = {I.box.corner(e[i][0]), I.box.corner(e[i][1]), o.layerColor, 0.25f, false};
+            lines.push_back(l);
+        }
+    }
+    if (o.showObjects && mesh.triangleCount()) {
+        if (!I.haveBoxes) {
+            size_t n = 0;
+            const std::vector<std::uint32_t>& so = shells(mesh, &n);
+            I.objectBoxes.assign(n, Box3());
+            I.groupBoxes.assign(mesh.hasGroups() ? mesh.groupNames.size() : 0, Box3());
+            for (size_t i = 0; i < mesh.triangleCount(); ++i)
+                for (int k = 0; k < 3; ++k) {
+                    const Vec3& p = mesh.corner(i, k);
+                    if (so[i] < n) I.objectBoxes[so[i]].extend(p);
+                    if (!I.groupBoxes.empty() && mesh.groupOf[i] < I.groupBoxes.size()) I.groupBoxes[mesh.groupOf[i]].extend(p);
+                }
+            I.haveBoxes = true;
+        }
+        static const int e[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        // Objects: the largest maxObjectBoxes, each in its shell colour.
+        std::vector<std::pair<float, size_t> > order;
+        for (size_t s = 0; s < I.objectBoxes.size(); ++s)
+            if (!I.objectBoxes[s].empty()) order.push_back(std::make_pair(-I.objectBoxes[s].diagonal(), s));
+        size_t keep = std::min(order.size(), static_cast<size_t>(std::max(0, o.maxObjectBoxes)));
+        std::partial_sort(order.begin(), order.begin() + keep, order.end());
+        for (size_t j = 0; j < keep; ++j) {
+            const Box3& b = I.objectBoxes[order[j].second];
+            Color c = shellColor(static_cast<std::uint32_t>(order[j].second));
+            for (int i = 0; i < 12; ++i) {
+                L l = {b.corner(e[i][0]), b.corner(e[i][1]), c, 0.9f, false};
+                lines.push_back(l);
+            }
+        }
+        // Groups: a little larger, dashed, in groupColor.
+        float pad = I.radius * 0.03f;
+        for (size_t g = 0; g < I.groupBoxes.size(); ++g) {
+            if (I.groupBoxes[g].empty()) continue;
+            Box3 b(I.groupBoxes[g].min - Vec3(pad, pad, pad), I.groupBoxes[g].max + Vec3(pad, pad, pad));
+            for (int i = 0; i < 12; ++i) {
+                Vec3 a = b.corner(e[i][0]), d = b.corner(e[i][1]);
+                const int dashes = 24;
+                for (int k = 0; k < dashes; k += 2) {
+                    L l = {a + (d - a) * (static_cast<float>(k) / dashes), a + (d - a) * (static_cast<float>(k + 1) / dashes),
+                           o.groupColor, 0.95f, false};
+                    lines.push_back(l);
+                }
+            }
         }
     }
     if (o.showAxes) {

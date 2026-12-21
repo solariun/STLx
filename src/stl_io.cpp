@@ -195,6 +195,7 @@ bool loadAscii(const unsigned char* d, size_t size, Mesh& mesh, std::string& err
     }
     info.header = lx.restOfLine();
     mesh.name = info.header;
+    mesh.beginGroup(info.header);  // each solid a group (dropped when there is one)
     mesh.reserve(size / 250);
     bool ended = false;
     for (;;) {
@@ -215,7 +216,7 @@ bool loadAscii(const unsigned char* d, size_t size, Mesh& mesh, std::string& err
                 error = "unexpected \"" + w + "\" after endsolid at line " + std::to_string(static_cast<unsigned long long>(lx.line));
                 return false;
             }
-            lx.restOfLine();
+            mesh.beginGroup(lx.restOfLine());
             continue;
         }
         if (!lowerEq(w, "facet")) {
@@ -362,17 +363,31 @@ std::string encodeStl(const Mesh& mesh, StlFormat format) {
             name.push_back(c >= 33 && c < 127 ? c : '_');
         }
         if (name.empty()) name = "stlx";
-        out += "solid " + name + "\n";
-        for (size_t i = 0; i < mesh.triangleCount(); ++i) {
-            Vec3 n = i < mesh.normals.size() ? mesh.normals[i] : Vec3();
-            out += "  facet normal " + fmt(n.x) + " " + fmt(n.y) + " " + fmt(n.z) + "\n    outer loop\n";
-            for (int k = 0; k < 3; ++k) {
-                const Vec3& v = mesh.corner(i, k);
-                out += "      vertex " + fmt(v.x) + " " + fmt(v.y) + " " + fmt(v.z) + "\n";
+        // One solid per group (a multi-solid file), else one.
+        size_t groups = mesh.hasGroups() ? mesh.groupNames.size() : 1;
+        for (size_t g = 0; g < groups; ++g) {
+            std::string gname = name;
+            if (mesh.hasGroups()) {
+                gname.clear();
+                for (size_t i = 0; i < mesh.groupNames[g].size(); ++i) {
+                    char c = mesh.groupNames[g][i];
+                    gname.push_back(c >= 33 && c < 127 ? c : '_');
+                }
+                if (gname.empty()) gname = "group" + std::to_string(static_cast<unsigned long long>(g + 1));
             }
-            out += "    endloop\n  endfacet\n";
+            out += "solid " + gname + "\n";
+            for (size_t i = 0; i < mesh.triangleCount(); ++i) {
+                if (mesh.hasGroups() && mesh.groupOf[i] != g) continue;
+                Vec3 n = i < mesh.normals.size() ? mesh.normals[i] : Vec3();
+                out += "  facet normal " + fmt(n.x) + " " + fmt(n.y) + " " + fmt(n.z) + "\n    outer loop\n";
+                for (int k = 0; k < 3; ++k) {
+                    const Vec3& v = mesh.corner(i, k);
+                    out += "      vertex " + fmt(v.x) + " " + fmt(v.y) + " " + fmt(v.z) + "\n";
+                }
+                out += "    endloop\n  endfacet\n";
+            }
+            out += "endsolid " + gname + "\n";
         }
-        out += "endsolid " + name + "\n";
         return out;
     }
     out.reserve(84 + mesh.triangleCount() * 50);

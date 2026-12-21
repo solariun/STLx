@@ -635,6 +635,120 @@ static void testOrient() {
     CHECK(!g.empty() && std::fabs(g[0].height - 40) < 0.1 && g[0].overhangArea < 1e-3);
 }
 
+// ------------------------------------------------- groups, objects, layers --
+
+static void testGroupsAndLayers() {
+    // A multi-solid ASCII file: each solid a group, names kept.
+    const char* two =
+        "solid first\n"
+        " facet normal 0 0 1\n  outer loop\n   vertex 0 0 0\n   vertex 1 0 0\n   vertex 0 1 0\n  endloop\n endfacet\n"
+        "endsolid first\n"
+        "solid second part\n"
+        " facet normal 0 0 1\n  outer loop\n   vertex 5 0 0\n   vertex 6 0 0\n   vertex 5 1 0\n  endloop\n endfacet\n"
+        " facet normal 0 0 1\n  outer loop\n   vertex 6 0 0\n   vertex 6 1 0\n   vertex 5 1 0\n  endloop\n endfacet\n"
+        "endsolid second part\n"
+        "solid empty\nendsolid empty\n";
+    Mesh m;
+    std::string err;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(two), std::strlen(two), m, err));
+    CHECK(m.hasGroups() && m.groupCount() == 2);  // the empty solid is dropped
+    CHECK(m.groupNames.size() == 2 && m.groupNames[0] == "first" && m.groupNames[1] == "second part");
+    CHECK(m.groupOf.size() == 3 && m.groupOf[0] == 0 && m.groupOf[1] == 1 && m.groupOf[2] == 1);
+    // ASCII keeps them (one solid each); binary has no groups.
+    std::string text = encodeStl(m, StlFormat::Ascii);
+    Mesh back;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(text.data()), text.size(), back, err));
+    CHECK(back.hasGroups() && back.groupNames.size() == 2 && back.groupNames[1] == "second_part");
+    CHECK(back.groupOf == m.groupOf);
+    std::string bin = encodeStl(m, StlFormat::Binary);
+    Mesh flat;
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(bin.data()), bin.size(), flat, err));
+    CHECK(!flat.hasGroups() && flat.groupCount() == 1);
+    // A single solid is no grouping.
+    Mesh one;
+    std::string box = encodeStl(makeBox(Vec3(1, 1, 1)), StlFormat::Ascii);
+    CHECK(loadStlFromMemory(reinterpret_cast<const unsigned char*>(box.data()), box.size(), one, err));
+    CHECK(!one.hasGroups() && one.groupOf.empty());
+    // append(asGroup), and edits keep groupOf in step.
+    Mesh a = makeBox(Vec3(1, 1, 1)), b = makeSphere(1, 12, 6);
+    a.name = "box";
+    b.name = "ball";
+    a.append(b, true);
+    CHECK(a.hasGroups() && a.groupNames.size() == 2 && a.groupNames[0] == "box" && a.groupNames[1] == "ball");
+    CHECK(a.groupOf.size() == a.triangleCount() && a.groupOf.front() == 0 && a.groupOf.back() == 1);
+    Mesh c = a;
+    c.addTriangle(Vec3(9, 9, 9), Vec3(9, 9, 9), Vec3(9, 9, 9));  // degenerate, in the last group
+    CHECK(c.groupOf.size() == c.triangleCount());
+    c.removeDegenerate();
+    CHECK(c.groupOf.size() == c.triangleCount() && c.groupOf == a.groupOf);
+    Mesh plain = makeBox(Vec3(1, 1, 1));
+    plain.append(makeBox(Vec3(1, 1, 1)));
+    CHECK(!plain.hasGroups());
+    // The sample assembly: six objects in two groups.
+    Mesh as;
+    CHECK(makePrimitive("assembly", as));
+    MeshStats s = analyze(as);
+    CHECK(s.shells == 6 && s.watertight);
+    CHECK(as.hasGroups() && as.groupNames[0] == "drivetrain" && as.groupNames[1] == "blocks");
+    NEAR(as.bounds().min.z, 0, 1e-4);
+    // Layers.
+    Box3 bb(Vec3(0, 0, 0), Vec3(1, 1, 10));
+    LayerInfo li = layerAt(bb, 0.2f, 1);
+    CHECK(li.count == 50 && li.index == 1);
+    NEAR(li.top, 0.2, 1e-5);
+    NEAR(li.bottom, 0, 1e-5);
+    li = layerAt(bb, 0.2f, 0);
+    CHECK(li.index == 50);
+    NEAR(li.top, 10, 1e-5);
+    li = layerAt(bb, 0.3f, 999);
+    CHECK(li.count == 34 && li.index == 34);
+    NEAR(li.top, 10, 1e-5);
+    li = layerAt(bb, 0, 3);  // a bad height falls back to 0.2
+    CHECK(li.count == 50);
+    // Rendering: lower layers show less model; the last layer, all of it;
+    // object boxes add lines; same picture on 1 and 7 threads.
+    Framebuffer f0(240, 160), f1(240, 160), f2(240, 160);
+    Camera cam;
+    cam.setView(View::Iso);
+    cam.frame(as.bounds(), f0.aspect());
+    Renderer r;
+    RenderOptions o;
+    o.showGrid = o.showShadow = false;
+    r.render(as, cam, o, f0);
+    RenderOptions low = o;
+    low.layerPreview = true;
+    low.layerHeight = 0.2f;
+    low.layerZ = as.bounds().min.z + 5;
+    r.render(as, cam, low, f1);
+    CHECK(countModel(f1) < countModel(f0) * 0.8);
+    RenderOptions top = low;
+    top.layerZ = as.bounds().max.z;
+    r.render(as, cam, top, f2);
+    CHECK(std::abs(countModel(f2) - countModel(f0)) <= countModel(f0) / 100 + 2);
+    RenderOptions boxes = o;
+    boxes.showObjects = true;
+    Framebuffer f3(240, 160);
+    r.render(as, cam, boxes, f3);
+    CHECK(f3.colors() != f0.colors());
+    RenderOptions t1 = low, t7 = low;
+    t1.showObjects = t7.showObjects = true;
+    t1.threads = 1;
+    t7.threads = 7;
+    Framebuffer g1(240, 160), g7(240, 160);
+    Renderer ra, rb;
+    ra.render(as, cam, t1, g1);
+    rb.render(as, cam, t7, g7);
+    CHECK(g1.colors() == g7.colors());
+    // A single object with no groups: boxes still draw (one).
+    Framebuffer f4(240, 160), f5(240, 160);
+    Mesh single = makeTorus(10, 3);
+    Camera c2;
+    c2.frame(single.bounds(), f4.aspect());
+    r.render(single, c2, o, f4);
+    r.render(single, c2, boxes, f5);
+    CHECK(f4.colors() != f5.colors());
+}
+
 // ------------------------------------------------------------ real models --
 
 static void testModels(const char* dir) {
@@ -684,6 +798,7 @@ int main() {
     testCamera();
     testRender();
     testOrient();
+    testGroupsAndLayers();
     if (const char* dir = std::getenv("STLX_MODELS")) testModels(dir);
     std::printf("test-core: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

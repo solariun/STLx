@@ -141,6 +141,24 @@ struct RenderOptions {
     float clipPosition;     // 0..1
     bool clipFlip;          // keep the other side
     float overhangAngle;    // degrees from vertical (default 45)
+    // Slicer preview: the model as printed up to the layer whose top is at
+    // world z = layerZ.  Everything above is cut away (this replaces the
+    // cut plane while on), the inside shows in layerColor, the current
+    // layer's band is tinted with it and outlined (sliceZ), printed layers
+    // are striped every layerHeight where they are at least 3 pixels tall,
+    // and the whole model's box stays as a faint frame.
+    bool layerPreview;
+    float layerHeight;      // default 0.2
+    float layerZ;           // world z of the current layer's top
+    Color layerColor;
+    // A box around every object (connected part, labelShells) in its own
+    // colour (the Shells palette), and a larger dashed box around every
+    // group (the solids of a multi-solid file, Mesh::groupNames) in
+    // groupColor; objects inside a group keep their own boxes.  At most
+    // maxObjectBoxes objects (the largest).
+    bool showObjects;
+    Color groupColor;
+    int maxObjectBoxes;     // default 256
 
     Color background;       // top
     Color background2;      // bottom (a vertical gradient; = background for flat)

@@ -42,8 +42,10 @@ namespace stlview {
 struct Settings {
     Settings();
     int mode, color, material, colormap, lights, pixels, clipAxis, up, theme;
-    double lightIntensity, exposure, crease, feature, overhang, clipPos, aoStrength, fov, rotateSpeed, wireOpacity;
+    double lightIntensity, exposure, crease, feature, overhang, clipPos, aoStrength, fov, rotateSpeed, wireOpacity, layerHeight, layerPos;  // layerPos: 0..100 % of the height
+    int layer;  // slicer preview: the layer shown, 1 = the first (clamped to the count; 0 = the last)
     int supersample;
+    bool layers, objects;  // slicer preview; object / group boxes
     bool ao, outline, edges, wire, grid, shadow, bounds, axes, gizmo, cull, clip, clipFlip, ortho, autoRotate, stats;
     bool showBrowser, showPanel;
 };
@@ -79,6 +81,8 @@ public:
     // when none is shown) and the one shown.
     const std::vector<stlx::PrintOrientation>& orientations() const { return orients_; }
     int orientationIndex() const { return orientIndex_; }
+    // The slicer preview's current layer (valid while settings().layers).
+    const stlx::LayerInfo& layer() const { return layer_; }
     // Writes the model as shown into the file it came from (its format
     // kept); "file.saveorient" asks first, then calls this.
     bool writeOpenFile(std::string& error);
@@ -109,6 +113,8 @@ private:
     void undoOrientation();
     void clearOrientation();
     void saveToFile();
+    void stepLayer(int delta);
+    void setLayer(int index);
     std::string baseName() const;
 
     Settings s_;
@@ -137,6 +143,7 @@ private:
     std::vector<stlx::PrintOrientation> orients_;
     int orientIndex_, colorBeforeOrient_;
     std::unique_ptr<stlx::Mesh> orientBase_;  // the mesh before it was turned
+    stlx::LayerInfo layer_;  // the slicer preview's layer (when on)
 
     std::unique_ptr<Job> job_;
     std::string pending_;

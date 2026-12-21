@@ -63,8 +63,8 @@ stlx::Mat4 upRotation(int up) {
 
 Settings::Settings()
     : mode(0), color(0), material(0), colormap(0), lights(0), pixels(1), clipAxis(2), up(0), theme(-1), lightIntensity(1),
-      exposure(1), crease(40), feature(30), overhang(45), clipPos(0.5), aoStrength(0.6), fov(35), rotateSpeed(25), wireOpacity(0.55),
-      supersample(2), ao(true), outline(true), edges(false), wire(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
+      exposure(1), crease(40), feature(30), overhang(45), clipPos(0.5), aoStrength(0.6), fov(35), rotateSpeed(25), wireOpacity(0.55), layerHeight(0.2), layerPos(100), layer(0),
+      supersample(2), layers(false), objects(false), ao(true), outline(true), edges(false), wire(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
       cull(false), clip(false), clipFlip(false), ortho(false), autoRotate(false), stats(false), showBrowser(true),
       showPanel(true) {}
 
@@ -127,6 +127,10 @@ Viewer::Viewer(const Settings& settings)
             highlight_ = -1;
         } else {
             pickText_ = "#" + count(hit.triangle) + " at " + fmtVec(hit.position) + "  n " + fmtVec(hit.normal, 2);
+            if (mesh_ && mesh_->hasGroups() && hit.triangle < mesh_->groupOf.size()) {
+                const std::string& g = mesh_->groupNames[mesh_->groupOf[hit.triangle]];
+                pickText_ += "  group " + (g.empty() ? std::string("(unnamed)") : g);
+            }
             highlight_ = hit.triangle;
         }
     };
@@ -259,6 +263,21 @@ void Viewer::buildActions() {
     a.add("render.axes", "World axes", [this]() { s_.axes = !s_.axes; }).key('A').checked([this]() { return s_.axes; }).group("Render");
     a.add("render.gizmo", "Axis gizmo", [this]() { s_.gizmo = !s_.gizmo; }).key('G').checked([this]() { return s_.gizmo; }).group("Render");
     a.add("render.cull", "Cull back faces", [this]() { s_.cull = !s_.cull; }).key('B').checked([this]() { return s_.cull; }).group("Render");
+    a.add("render.objects", "Object and group boxes", [this]() { s_.objects = !s_.objects; })
+        .key('X')
+        .checked([this]() { return s_.objects; })
+        .group("Render");
+    // Slicer preview
+    a.add("slice.toggle", "Slicer preview (layers)", [this]() { s_.layers = !s_.layers; })
+        .key('L')
+        .checked([this]() { return s_.layers; })
+        .group("Slice");
+    a.add("slice.up", "Next layer", [this]() { stepLayer(1); }).key(k::KeyPageUp).key('}').keyText("PgUp, }").group("Slice");
+    a.add("slice.down", "Previous layer", [this]() { stepLayer(-1); }).key(k::KeyPageDown).key('{').keyText("PgDn, {").group("Slice");
+    a.add("slice.up10", "10 layers up", [this]() { stepLayer(10); }).key(')').group("Slice");
+    a.add("slice.down10", "10 layers down", [this]() { stepLayer(-10); }).key('(').group("Slice");
+    a.add("slice.first", "First layer", [this]() { setLayer(1); }).key(k::KeyHome).group("Slice");
+    a.add("slice.last", "Last layer", [this]() { setLayer(0); }).key(k::KeyEnd).group("Slice");
 
     // Color
     a.add("color.next", "Next colour mode", [this]() { cycle(s_.color, 8, 1); }).key('c').group("Color");
@@ -332,7 +351,10 @@ void Viewer::buildActions() {
     menu_.menu("Render", {"render.shaded", "render.flat", "render.shaded-wire", "render.hidden-line", "render.wireframe",
                           "render.points", "render.xray", "-", "render.pixels", "render.quality", "render.light",
                           "render.brighter", "render.darker", "-", "render.ao", "render.outline", "render.edges", "render.wire",
-                          "render.grid", "render.shadow", "render.bounds", "render.axes", "render.gizmo", "render.cull"});
+                          "render.grid", "render.shadow", "render.bounds", "render.axes", "render.gizmo", "render.cull",
+                          "render.objects"});
+    menu_.menu("Slice", {"slice.toggle", "-", "slice.up", "slice.down", "slice.up10", "slice.down10", "slice.first",
+                         "slice.last"});
     menu_.menu("Color", {"color.material", "color.file-colors", "color.normals", "color.height", "color.depth", "color.slope",
                          "color.shells", "color.overhang", "-", "material.next", "material.prev", "colormap.next",
                          "theme.next"});
@@ -343,6 +365,8 @@ void Viewer::buildActions() {
     menu_.action("view.fit", "Fit");
     menu_.action("render.next", "Mode");
     menu_.action("render.wire", "Wire");
+    menu_.action("slice.toggle", "Layers");
+    menu_.action("render.objects", "Objects");
     menu_.action("color.next", "Colour");
     menu_.action("material.next", "Material");
     menu_.action("view.rotate", "Spin");
@@ -382,11 +406,16 @@ void Viewer::buildSettingsForm() {
     form_.check("Shadow", &s_.shadow);
     form_.check("Bounding box", &s_.bounds);
     form_.check("World axes", &s_.axes);
+    form_.check("Object boxes", &s_.objects);
     form_.check("Wireframe", &s_.wire);
     form_.slider("Wire opacity", 0.05, 1.0, &s_.wireOpacity, 0.05);
     form_.check("Edges", &s_.edges);
     form_.slider("Edge angle", 5.0, 90.0, &s_.feature, 1.0);
     form_.check("Cull backs", &s_.cull);
+    form_.section("Slicer", false);
+    form_.check("Layer view", &s_.layers);
+    form_.slider("Layer %", 0.0, 100.0, &s_.layerPos, 0.5);
+    form_.slider("Layer height", 0.04, 1.0, &s_.layerHeight, 0.02);
     form_.section("Cut", false);
     form_.check("Cut view", &s_.clip);
     form_.choice("Axis", list(kAxisLabels), &s_.clipAxis);
@@ -558,6 +587,7 @@ void Viewer::open(const std::string& pathIn) {
 
 void Viewer::show(const stlx::Mesh& m, const std::string& label) {
     waitIdle();
+    clearOrientation();
     mesh_.reset(new stlx::Mesh(m));
     if (mesh_->name.empty()) mesh_->name = label;
     stlx::AnalyzeOptions ao;
@@ -636,6 +666,28 @@ void Viewer::placeOnBed() {
     });
 }
 
+// ----------------------------------------------------------- slicer view --
+
+void Viewer::setLayer(int index) {
+    if (!mesh_ || mesh_->empty()) return;
+    s_.layers = true;
+    float h = static_cast<float>(s_.layerHeight > 0 ? s_.layerHeight : 0.2);
+    stlx::LayerInfo li = stlx::layerAt(mesh_->bounds(), h, index);
+    s_.layerPos = li.index * 100.0 / li.count;
+    s_.layer = 0;
+}
+
+void Viewer::stepLayer(int delta) {
+    if (!mesh_ || mesh_->empty()) return;
+    if (!s_.layers) {  // the first step turns the preview on, at the last layer
+        s_.layers = true;
+        s_.layerPos = 100;
+        return;
+    }
+    sync();
+    setLayer(std::max(1, std::min(layer_.count, layer_.index + delta)));
+}
+
 // ------------------------------------------------------ print orientation --
 
 namespace {
@@ -651,6 +703,8 @@ std::string describe(const std::vector<stlx::PrintOrientation>& list, int i) {
 }  // namespace
 
 void Viewer::clearOrientation() {
+    // Overhang colours turned on by the preview go back to what they were.
+    if (!orients_.empty() && s_.color == 7) s_.color = colorBeforeOrient_;
     orients_.clear();
     orientIndex_ = 0;
     orientBase_.reset();
@@ -850,6 +904,22 @@ void Viewer::sync() {
     o.outline = s_.outline;
     o.showEdges = s_.edges;
     o.showWireframe = s_.wire;
+    o.showObjects = s_.objects;
+    o.layerPreview = false;
+    if (s_.layers && mesh_ && !mesh_->empty()) {
+        float h = static_cast<float>(s_.layerHeight > 0 ? s_.layerHeight : 0.2);
+        stlx::Box3 b = mesh_->bounds();
+        int n = stlx::layerAt(b, h, 0).count;
+        if (s_.layer > 0) {  // a layer asked for by number (command line)
+            s_.layerPos = std::min(100.0, s_.layer * 100.0 / n);
+            s_.layer = 0;
+        }
+        int idx = static_cast<int>(std::ceil(std::max(0.0, std::min(100.0, s_.layerPos)) / 100.0 * n - 1e-6));
+        layer_ = stlx::layerAt(b, h, std::max(1, idx));
+        o.layerPreview = true;
+        o.layerHeight = h;
+        o.layerZ = layer_.top;
+    }
     o.wireOpacity = static_cast<float>(s_.wireOpacity);
     o.showGrid = s_.grid;
     o.showShadow = s_.shadow;
@@ -890,7 +960,13 @@ void Viewer::updateInfo() {
     info_.add("Size", fmtVec(s.size));
     info_.add("Volume", fmt("%.2f", std::fabs(s.volume)));
     info_.add("Area", fmt("%.2f", s.surfaceArea));
-    info_.add("Shells", count(s.shells));
+    info_.add("Objects", count(s.shells));
+    if (mesh_->hasGroups()) {
+        std::string names;
+        for (size_t g = 0; g < mesh_->groupNames.size(); ++g)
+            names += (g ? ", " : "") + (mesh_->groupNames[g].empty() ? std::string("(unnamed)") : mesh_->groupNames[g]);
+        info_.add("Groups", count(mesh_->groupNames.size()) + ": " + names);
+    }
     bool good = s.watertight && s.consistent && s.outward;
     info_.add("Mesh", s.verdict(), good ? Tone::Good : Tone::Warn);
     if (s.genus >= 0) info_.add("Genus", std::to_string(static_cast<long long>(s.genus)));
@@ -921,6 +997,10 @@ void Viewer::updateStatus() {
         status_.addLeft(mesh_ ? baseName() : std::string("stlview"));
     }
     if (!pickText_.empty()) status_.addLeft(pickText_);
+    if (s_.layers && mesh_)
+        status_.addRight("layer " + std::to_string(static_cast<long long>(layer_.index)) + "/" +
+                             std::to_string(static_cast<long long>(layer_.count)) + fmt("  z %.2f", layer_.top),
+                         app_.theme().accentText, app_.theme().accent);
     status_.addRight(kModeLabels[s_.mode]);
     status_.addRight(s_.color == 0 ? materialNames_[s_.material] : std::string(kColorLabels[s_.color]));
     status_.addRight(kPixelLabels[s_.pixels]);

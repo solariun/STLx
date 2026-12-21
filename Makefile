@@ -118,6 +118,7 @@ test: $(TESTS)
 models: bin/stlview
 	@mkdir -p models
 	for m in box sphere cylinder cone torus gear; do ./bin/stlview --generate $$m --save models/$$m.stl || exit 1; done
+	./bin/stlview --generate assembly --ascii --save models/assembly.stl
 
 $(GRAPHICX)/bin/gfx-snap:
 	$(MAKE) -C $(GRAPHICX) bin/gfx-snap

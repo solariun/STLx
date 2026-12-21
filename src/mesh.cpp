@@ -41,11 +41,11 @@ struct Mesh::WeldTable {
     std::unordered_map<VecKey, std::uint32_t, VecKeyHash> map;
 };
 
-Mesh::Mesh() : weld_(0), revision_(1) {}
+Mesh::Mesh() : weld_(0), revision_(1), group_(0) {}
 Mesh::~Mesh() { delete weld_; }
 Mesh::Mesh(const Mesh& o)
     : name(o.name), vertices(o.vertices), triangles(o.triangles), normals(o.normals), fileNormals(o.fileNormals),
-      colors(o.colors), weld_(0), revision_(o.revision_) {}
+      colors(o.colors), groupOf(o.groupOf), groupNames(o.groupNames), weld_(0), revision_(o.revision_), group_(o.group_) {}
 Mesh& Mesh::operator=(const Mesh& o) {
     if (this != &o) {
         name = o.name;
@@ -54,6 +54,9 @@ Mesh& Mesh::operator=(const Mesh& o) {
         normals = o.normals;
         fileNormals = o.fileNormals;
         colors = o.colors;
+        groupOf = o.groupOf;
+        groupNames = o.groupNames;
+        group_ = o.group_;
         delete weld_;
         weld_ = 0;
         revision_ = o.revision_ + 1;
@@ -73,8 +76,51 @@ void Mesh::clear() {
     normals.clear();
     fileNormals.clear();
     colors.clear();
+    groupOf.clear();
+    groupNames.clear();
+    group_ = 0;
     delete weld_;
     weld_ = 0;
+    ++revision_;
+}
+
+void Mesh::beginGroup(const std::string& groupName) {
+    if (groupNames.empty() && !triangles.empty()) groupNames.push_back(name);
+    if (groupOf.size() != triangles.size()) groupOf.assign(triangles.size(), 0);
+    groupNames.push_back(groupName);
+    group_ = static_cast<std::uint32_t>(groupNames.size() - 1);
+}
+
+void Mesh::compactGroups() {
+    if (groupNames.empty()) return;
+    if (groupOf.size() != triangles.size()) {
+        clearGroups();
+        return;
+    }
+    // Groups without triangles go; one group left is no grouping.
+    std::vector<std::uint32_t> remap(groupNames.size(), 0xFFFFFFFFu);
+    std::vector<std::string> names;
+    for (size_t i = 0; i < groupOf.size(); ++i) {
+        std::uint32_t g = groupOf[i] < groupNames.size() ? groupOf[i] : 0;
+        if (remap[g] == 0xFFFFFFFFu) {
+            remap[g] = static_cast<std::uint32_t>(names.size());
+            names.push_back(groupNames[g]);
+        }
+        groupOf[i] = remap[g];
+    }
+    if (names.size() <= 1) {
+        clearGroups();
+        return;
+    }
+    groupNames.swap(names);
+    group_ = static_cast<std::uint32_t>(groupNames.size() - 1);
+    ++revision_;
+}
+
+void Mesh::clearGroups() {
+    groupOf.clear();
+    groupNames.clear();
+    group_ = 0;
     ++revision_;
 }
 
@@ -89,6 +135,7 @@ void Mesh::addTriangle(std::uint32_t a, std::uint32_t b, std::uint32_t c) {
     normals.push_back(triangleNormal(vertices[a], vertices[b], vertices[c]));
     if (!fileNormals.empty()) fileNormals.push_back(Vec3());
     if (!colors.empty()) colors.push_back(colors.back());
+    if (!groupNames.empty()) groupOf.push_back(group_);
     ++revision_;
 }
 
@@ -116,6 +163,7 @@ size_t Mesh::addTriangle(const Vec3& a, const Vec3& b, const Vec3& c) {
     normals.push_back(triangleNormal(a, b, c));
     if (!fileNormals.empty()) fileNormals.push_back(Vec3());
     if (!colors.empty()) colors.push_back(colors.back());
+    if (!groupNames.empty()) groupOf.push_back(group_);
     ++revision_;
     return triangles.size() - 1;
 }
@@ -139,6 +187,7 @@ size_t Mesh::addTriangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3
 void Mesh::finishBuilding() {
     delete weld_;
     weld_ = 0;
+    compactGroups();
 }
 
 void Mesh::computeNormals() {
@@ -251,6 +300,7 @@ size_t Mesh::weld(float tol) {
 size_t Mesh::removeDegenerate(float minArea) {
     size_t out = 0;
     bool fn = fileNormals.size() == triangles.size(), co = colors.size() == triangles.size();
+    bool gr = !groupOf.empty() && groupOf.size() == triangles.size();
     for (size_t i = 0; i < triangles.size(); ++i) {
         const Tri& t = triangles[i];
         bool bad = t.a == t.b || t.b == t.c || t.a == t.c;
@@ -262,12 +312,14 @@ size_t Mesh::removeDegenerate(float minArea) {
         triangles[out] = t;
         if (fn) fileNormals[out] = fileNormals[i];
         if (co) colors[out] = colors[i];
+        if (gr) groupOf[out] = groupOf[i];
         ++out;
     }
     size_t removed = triangles.size() - out;
     triangles.resize(out);
     if (fn) fileNormals.resize(out);
     if (co) colors.resize(out);
+    if (gr) groupOf.resize(out);
     computeNormals();
     return removed;
 }
@@ -293,8 +345,22 @@ size_t Mesh::removeUnusedVertices() {
     return removed;
 }
 
-void Mesh::append(const Mesh& o) {
+void Mesh::append(const Mesh& o, bool asGroup) {
     std::uint32_t base = static_cast<std::uint32_t>(vertices.size());
+    // Groups: kept from both, the other mesh as a new group when asked.
+    bool groups = asGroup || hasGroups() || o.hasGroups();
+    std::uint32_t groupBase = 0;
+    if (groups) {
+        if (!hasGroups()) {
+            groupNames.assign(1, name);
+            groupOf.assign(triangles.size(), 0);
+        }
+        groupBase = static_cast<std::uint32_t>(groupNames.size());
+        if (o.hasGroups())
+            groupNames.insert(groupNames.end(), o.groupNames.begin(), o.groupNames.end());
+        else
+            groupNames.push_back(o.name);
+    }
     bool fn = !fileNormals.empty() || !o.fileNormals.empty();
     bool co = hasColors() || o.hasColors();
     if (fn) {
@@ -307,7 +373,9 @@ void Mesh::append(const Mesh& o) {
         triangles.push_back(t);
         if (fn) fileNormals.push_back(o.fileNormals.size() == o.triangles.size() ? o.fileNormals[i] : Vec3());
         if (co) colors.push_back(o.hasColors() ? o.colors[i] : color(200, 200, 200));
+        if (groups) groupOf.push_back(groupBase + (o.hasGroups() ? o.groupOf[i] : 0));
     }
+    if (groups) group_ = static_cast<std::uint32_t>(groupNames.size() - 1);
     delete weld_;
     weld_ = 0;
     computeNormals();

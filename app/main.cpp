@@ -59,6 +59,9 @@ void usage() {
         "  --theme NAME         Graphicx theme (amber blue cyan green lime mono rose violet ...)\n"
         "  --ortho              orthographic projection\n"
         "  --wire               wireframe over any --mode (the mesh edges)\n"
+        "  --objects            a box round every object (own colour) and every group (dashed)\n"
+        "  --layers             slicer preview at the last layer; --layer N at layer N (1 = first)\n"
+        "  --layer-height H     layer height for the preview (default 0.2)\n"
         "  --edges --bounds --axes --no-grid --no-shadow --no-ao --no-outline\n"
         "  --256                --print with 256 colours (default truecolor)\n"
         "  --no-browser --no-panel   start with the side panes hidden\n"
@@ -103,6 +106,18 @@ int main(int argc, char** argv) {
         else if (a == "--ortho") st.ortho = true;
         else if (a == "--edges") st.edges = true;
         else if (a == "--wire") st.wire = true;
+        else if (a == "--objects") st.objects = true;
+        else if (a == "--layers") st.layers = true;
+        else if (a == "--layer" && more) {
+            st.layers = true;
+            st.layer = std::atoi(argv[++i]);
+        } else if (a == "--layer-height" && more) {
+            st.layerHeight = std::atof(argv[++i]);
+            if (!(st.layerHeight > 0)) {
+                std::fprintf(stderr, "stlview: --layer-height must be > 0\n");
+                return 2;
+            }
+        }
         else if (a == "--bounds") st.bounds = true;
         else if (a == "--axes") st.axes = true;
         else if (a == "--no-grid") st.grid = false;
@@ -273,6 +288,14 @@ int main(int argc, char** argv) {
         ro.showEdges = st.edges;
         ro.showWireframe = st.wire;
         ro.wireOpacity = static_cast<float>(st.wireOpacity);
+        ro.showObjects = st.objects;
+        if (st.layers && !mesh.empty()) {
+            stlx::LayerInfo li = stlx::layerAt(mesh.bounds(), static_cast<float>(st.layerHeight), st.layer);
+            ro.layerPreview = true;
+            ro.layerHeight = static_cast<float>(st.layerHeight);
+            ro.layerZ = li.top;
+            if (info) std::printf("layer          %d of %d, z %.3f\n", li.index, li.count, li.top);
+        }
         ro.showBounds = st.bounds;
         ro.showAxes = st.axes;
         ro.showGrid = st.grid;

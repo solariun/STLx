@@ -45,11 +45,27 @@ public:
     std::vector<Vec3> normals;     // per triangle, computed (computeNormals)
     std::vector<Vec3> fileNormals; // per triangle, as stored in the file (may be empty)
     std::vector<Color> colors;     // per triangle, empty when the file had none
+    // Groups: the solids of a multi-solid ASCII file ("solid wheels" ...
+    // "endsolid wheels") or meshes appended as groups.  groupOf[i] is the
+    // group of triangle i and groupNames[g] its name; both empty for a mesh
+    // of one group.  (Objects, the connected parts, are found by
+    // labelShells in analysis.h.)
+    std::vector<std::uint32_t> groupOf;
+    std::vector<std::string> groupNames;
 
     size_t vertexCount() const { return vertices.size(); }
     size_t triangleCount() const { return triangles.size(); }
     bool empty() const { return triangles.empty(); }
     bool hasColors() const { return !colors.empty() && colors.size() == triangles.size(); }
+    bool hasGroups() const { return groupNames.size() > 1 && groupOf.size() == triangles.size(); }
+    size_t groupCount() const { return hasGroups() ? groupNames.size() : (triangles.empty() ? 0 : 1); }
+    // Triangles added from now on belong to a new group called `name`.
+    void beginGroup(const std::string& name);
+    // Forgets the groups (one group).
+    void clearGroups();
+    // Drops groups without triangles (finishBuilding does it); one group
+    // left means no groups.
+    void compactGroups();
 
     // The three corners of triangle i.
     const Vec3& corner(size_t i, int k) const {
@@ -95,12 +111,16 @@ public:
     // Removes vertices no triangle uses; returns how many.
     size_t removeUnusedVertices();
     // Appends `other` (its vertices are not welded to ours).
-    void append(const Mesh& other);
+    // Adds another mesh's triangles; asGroup makes them a group of their
+    // own (named after other.name; this mesh's triangles become the first
+    // group when it had none).  Groups of either mesh are kept.
+    void append(const Mesh& other, bool asGroup = false);
 
 private:
     struct WeldTable;
     WeldTable* weld_;
     std::uint64_t revision_;
+    std::uint32_t group_;  // the group new triangles join (with groupNames not empty)
 
 public:
     ~Mesh();
