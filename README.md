@@ -24,7 +24,7 @@ checks, repairs and renders meshes into a plain RGB framebuffer. **libstlx-gfx**
 | ![normals in braille](docs/img/ring-normals.png) Normals colour mode, braille pixels | ![x-ray](docs/img/wraith-xray.png) X-ray mode |
 | ![hidden line](docs/img/king-hidden.png) Hidden-line mode in braille | ![gear with edges](docs/img/gear-overhang.png) Built-in gear, steel material, feature edges |
 | ![best print orientation](docs/img/orient.png) Best print orientation (`P`): overhangs and the support footprint in red | ![wireframe overlay](docs/img/torus-wire.png) Wireframe overlay (`w`) on the shaded view |
-| ![slicer preview](docs/img/layers.png) Slicer preview (`L`): layer 140 of 250, the cross-section in orange | ![objects and groups](docs/img/objects.png) Object boxes (`X`): one colour per object, dashed white per group |
+| ![slicer preview](docs/img/layers.png) Slicer preview (`L`): layer 140 of 250, the layer gauge on the right, the layer from above at the top | ![objects and groups](docs/img/objects.png) Object boxes (`X`): one colour per object, dashed white per group |
 | ![menus](docs/img/menu.png) The Colour menu | |
 | ![help](docs/img/help.png) Help, listing every key | |
 
@@ -86,7 +86,7 @@ the sliders in the settings.
 | **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · w wireframe overlay · X object and group boxes · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
 | **Colour** | c / C colour mode · k / K material · j colormap · t theme |
 | **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour · P best print orientation (again: next choice) |
-| **Slice** | L slicer preview · PgUp / } next layer · PgDn / { previous · ) / ( ten layers · Home first · End last |
+| **Slice** | L slicer preview · PgUp / } next layer · PgDn / { previous · ) / ( ten layers · Home first · End last · V layer map · on the gauge: click / drag, wheel (Shift: ten), ▲ ▼ |
 
 **Render modes:** shaded, flat, shaded + wire, hidden line, wireframe, points, x-ray.
 **Colour modes:** material, file colours, normals, height, depth, slope, shells, overhang.
@@ -101,6 +101,18 @@ layers show as lines once they are big enough to see, and a faint frame marks th
 layers with PgUp / PgDn (or `}` / `{`). `)` / `(` move ten layers, and Home / End jump to the first and last. The
 layer height (default 0.2) and the position are in Settings › Slicer. The status bar shows the layer number and its
 height (z). On the command line, use `--layers`, `--layer N` and `--layer-height H`.
+
+While the preview is on, a **layer gauge** stands at the right of the 3D view. The top is the last layer and printed
+layers are filled orange. Click or drag anywhere on it to jump to that layer; dragging to the top or bottom reaches
+the last or first layer. The wheel over it moves one layer (Shift: ten), and ▲ / ▼ step one. Hovering shows the
+layer under the pointer. Beside the track, a bar shows how much material each layer prints (its cross-section
+area), so you can see where the model is thick or thin.
+
+A **layer map** at the top of the view shows the current layer flat, from above, as the printer lays it down. It
+fills the layer's inside (holes stay open) on a grid, keeps its place and scale while you step, and shows the layer
+below faintly. Parts of the layer with nothing under them (overhangs, which need support or bridging) are red, and
+the caption gives the layer's area and its overhang. The wheel over the map also steps layers. `V` (or Slice › Layer
+map, or Settings › Slicer) hides or shows it.
 
 ### Objects and groups
 
@@ -199,15 +211,17 @@ int main() {
 | `stlx/math.h` | vectors, 4 × 4 matrices, boxes, rays, colours |
 | `stlx/mesh.h` | `Mesh`: an indexed triangle mesh, welded on load, with groups (the solids of a file); transform, centre, place on bed, weld, clean up |
 | `stlx/stl_io.h` | `loadStl`, `loadStlFromMemory`, `saveStl`, `encodeStl`: binary and ASCII, VisCAM / Materialise colours, safe on damaged files |
-| `stlx/analysis.h` | `analyze`, edges, shells (objects), overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ`, `layerAt` |
+| `stlx/analysis.h` | `analyze`, edges, shells (objects), overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ`, `layerAt`, `layerAreas` |
 | `stlx/orient.h` | `findPrintOrientations`, `orientForPrint`: the best ways to lay a model on a printer's bed |
 | `stlx/primitives.h` | box, sphere, cylinder, cone, torus, gear |
 | `stlx/camera.h` | orbit camera: views, framing, perspective / orthographic, picking rays |
-| `stlx/render.h` | `Renderer` (multithreaded software rasterizer), `RenderOptions` (modes, materials, colormaps, layer preview, object boxes), `pick`, `project` |
+| `stlx/render.h` | `Renderer` (multithreaded software rasterizer), `RenderOptions` (modes, materials, colormaps, layer preview, object boxes), `pick`, `project`, `renderLayer` (one layer from above) |
 
 ### In a Graphicx app
 
-`MeshView` is a Graphicx widget with mouse and key controls, a turntable, a gizmo, picking and measuring. Link
+`MeshView` is a Graphicx widget with mouse and key controls, a turntable, a gizmo, picking and measuring.
+`LayerGauge` (a mouse-driven layer picker with a material profile) and `LayerMap` (one layer from above) are the
+slicer preview's widgets, reusable on their own. Link
 `build/libstlx-gfx.a`, `build/libstlx.a` and Graphicx.
 
 ```cpp

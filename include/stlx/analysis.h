@@ -140,6 +140,13 @@ struct LayerInfo {
 };
 // Layer `index` (1 = first; 0 or past the end = the last; clamped).
 LayerInfo layerAt(const Box3& bounds, float layerHeight, int index);
+// The model's cross-section area in every layer (index 0 = the first),
+// measured at the middle of each layer: how much material each layer
+// prints.  One pass over the triangles (each adds its signed segment to
+// the layers it crosses), so it is cheap even for millions of triangles.
+// Exact for closed, consistently wound meshes; open meshes give an
+// estimate (never below 0).  layerAt(bounds, layerHeight, 0).count values.
+std::vector<float> layerAreas(const Mesh& mesh, float layerHeight);
 
 }  // namespace stlx
 

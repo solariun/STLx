@@ -340,6 +340,68 @@ static void testViewer(const std::string& dir) {
         v.tick();
         screen.frame();
         CHECK(v.view().options.layerPreview && v.layer().index == v.layer().count);
+        {
+            // The gauge beside the view: click, drag, wheel and arrows pick the layer.
+            stlx::LayerGauge& g = v.gauge();
+            const gfx::Rect gb = g.bounds;
+            CHECK(g.visible && gb.width == 16 && gb.height > 20);
+            CHECK(g.count() == v.layer().count && g.value() == v.layer().index);
+            CHECK(!g.profile.empty() && g.profile.size() == static_cast<size_t>(g.count()));
+            CHECK(screen.contains("\u25BC") && screen.contains(std::to_string(static_cast<long long>(g.count())) + "/"));
+            int n0 = g.count(), mx = gb.x + 10;
+            screen.click(mx, gb.y + g.rowOfLayer(1));  // the bottom of the track
+            v.tick();
+            CHECK(v.layer().index == 1);
+            screen.click(mx, gb.y + g.rowOfLayer(n0 / 2));
+            v.tick();
+            CHECK(std::abs(v.layer().index - n0 / 2) <= n0 / (gb.height - 4) + 1);
+            int mid = v.layer().index;
+            screen.wheel(mx, gb.y + 10, true);
+            v.tick();
+            CHECK(v.layer().index == mid + 1);
+            screen.wheel(mx, gb.y + 10, false);
+            screen.wheel(mx, gb.y + 10, false);
+            v.tick();
+            CHECK(v.layer().index == mid - 1);
+            screen.click(mx, gb.y);  // the up arrow
+            v.tick();
+            CHECK(v.layer().index == mid);
+            screen.click(mx, gb.y + gb.height - 1);  // the down arrow
+            v.tick();
+            CHECK(v.layer().index == mid - 1);
+            screen.drag(mx, gb.y + g.rowOfLayer(2), mx, gb.y + 2);  // dragged to the top
+            v.tick();
+            CHECK(v.layer().index == n0);
+            CHECK(g.layerAtRow(gb.height - 3) == 1 && g.layerAtRow(2) == n0);
+            CHECK(g.layerAtRow(0) == 0 && g.layerAtRow(gb.height - 1) == 0);
+            screen.frame();
+        }
+        {
+            // The layer from above, over the top right of the view.
+            stlx::LayerMap& m = v.layerMap();
+            v.tick();
+            screen.frame();
+            const gfx::Rect mb = m.bounds, vb = v.view().bounds;
+            CHECK(m.visible && mb.width >= 20 && mb.height >= 8);
+            CHECK(mb.x >= vb.x && mb.x + mb.width <= vb.x + vb.width && mb.y == vb.y + 1);
+            CHECK(screen.contains("layer " + std::to_string(static_cast<long long>(v.layer().index)) + " \u00B7 z"));
+            CHECK(m.picture().area > 0 && screen.contains("area "));
+            int before = v.layer().index;
+            screen.wheel(mb.x + mb.width / 2, mb.y + mb.height / 2, false);
+            v.tick();
+            CHECK(v.layer().index == before - 1);
+            screen.wheel(mb.x + mb.width / 2, mb.y + mb.height / 2, true);
+            v.tick();
+            CHECK(v.layer().index == before);
+            screen.type("V");
+            v.tick();
+            CHECK(!m.visible && !v.settings().layerMap);
+            screen.type("V");
+            v.tick();
+            CHECK(m.visible);
+            v.trigger("slice.last");
+            v.tick();
+        }
         int n = v.layer().count;
         screen.key(gfx::terminal::KeyEscape);  // keys to the 3D view
         v.trigger("slice.down");

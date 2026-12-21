@@ -249,6 +249,30 @@ private:
     Renderer& operator=(const Renderer&);
 };
 
+// ------------------------------------------------------------- one layer --
+// A layer seen from straight above, as the printer lays it down: the
+// slice at the middle of the layer, its inside filled (even-odd, so holes
+// stay open) and its outline drawn, over a grid.  The model's whole
+// footprint fits the picture, so a layer keeps its place and scale while
+// stepping through them.  With showBelow the layer under it shows as a
+// faint ghost, and the parts of this layer with nothing under them
+// (overhangs: they need support or bridging) are drawn in `overhang`.
+struct LayerStyle {
+    LayerStyle();
+    Color background, grid, fill, outline, overhang, below;
+    float pixelAspect;  // width / height of a pixel of fb (terminal pixels are tall)
+    bool showBelow;
+};
+struct LayerPicture {
+    float area;          // printed area of the layer (from the picture's pixels)
+    float overhangArea;  // of it, with nothing under it
+    float gridStep;      // world size of a grid square
+    LayerPicture() : area(0), overhangArea(0), gridStep(0) {}
+};
+// The layer [z - layerHeight, z] of `mesh` into fb (fb keeps its size).
+LayerPicture renderLayer(const Mesh& mesh, float z, float layerHeight, Framebuffer& fb,
+                         const LayerStyle& style = LayerStyle());
+
 }  // namespace stlx
 
 #endif

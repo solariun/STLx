@@ -1339,4 +1339,115 @@ bool Renderer::pick(const Mesh& mesh, const Framebuffer& fb, int px, int py, Pic
     return true;
 }
 
+// ------------------------------------------------------------- one layer --
+
+LayerStyle::LayerStyle()
+    : background(hexColor(0x12161C)), grid(hexColor(0x26303C)), fill(hexColor(0xFF8A1E)), outline(hexColor(0xFFE0A0)),
+      overhang(hexColor(0xE8414B)), below(hexColor(0x3C4656)), pixelAspect(1), showBelow(true) {}
+
+namespace {
+
+// Even-odd coverage of closed contours, one row of pixels at a time.
+void fillContours(const std::vector<Segment>& segs, int W, int H, double x0, double ytop, double sx, double sy,
+                  std::vector<unsigned char>& mask) {
+    mask.assign(static_cast<size_t>(W) * H, 0);
+    std::vector<double> xs;
+    for (int j = 0; j < H; ++j) {
+        double y = ytop - (j + 0.5) * sy;
+        xs.clear();
+        for (size_t i = 0; i < segs.size(); ++i) {
+            const Vec3 &a = segs[i].a, &b = segs[i].b;
+            if ((a.y <= y) == (b.y <= y)) continue;
+            xs.push_back(a.x + (b.x - a.x) * (y - a.y) / (static_cast<double>(b.y) - a.y));
+        }
+        if (xs.size() < 2) continue;
+        std::sort(xs.begin(), xs.end());
+        for (size_t k = 0; k + 1 < xs.size(); k += 2) {
+            // Pixels whose centre lies between the two crossings.
+            int i0 = static_cast<int>(std::ceil((xs[k] - x0) / sx - 0.5));
+            int i1 = static_cast<int>(std::floor((xs[k + 1] - x0) / sx - 0.5));
+            i0 = std::max(0, i0);
+            i1 = std::min(W - 1, i1);
+            for (int i = i0; i <= i1; ++i) mask[static_cast<size_t>(j) * W + i] = 1;
+        }
+    }
+}
+
+double niceGrid(double raw) {
+    if (!(raw > 0)) return 1;
+    double p = std::pow(10.0, std::floor(std::log10(raw)));
+    double m = raw / p;
+    return (m <= 1 ? 1 : (m <= 2 ? 2 : (m <= 5 ? 5 : 10))) * p;
+}
+
+}  // namespace
+
+LayerPicture renderLayer(const Mesh& mesh, float z, float h, Framebuffer& fb, const LayerStyle& st) {
+    LayerPicture out;
+    const int W = fb.width(), H = fb.height();
+    if (W <= 0 || H <= 0) return out;
+    if (!(h > 0)) h = 0.2f;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) fb.at(x, y) = st.background;
+    if (mesh.empty()) return out;
+    Box3 b = mesh.bounds();
+    double bw = std::max(1e-6f, b.max.x - b.min.x), bh = std::max(1e-6f, b.max.y - b.min.y);
+    double pad = std::max(bw, bh) * 0.04;
+    bw += 2 * pad;
+    bh += 2 * pad;
+    double pa = st.pixelAspect > 0 ? st.pixelAspect : 1;
+    // World size of a pixel: sx across, sy = sx / pa down.
+    double sx = std::max(bw / W, bh * pa / H), sy = sx / pa;
+    double cx = (b.min.x + b.max.x) * 0.5, cy = (b.min.y + b.max.y) * 0.5;
+    double x0 = cx - W * sx * 0.5, ytop = cy + H * sy * 0.5;
+    // Grid: about ten squares across the footprint, lines on round values.
+    double step = niceGrid(std::max(bw, bh) / 10);
+    out.gridStep = static_cast<float>(step);
+    for (int i = 0; i < W; ++i) {
+        double xa = x0 + i * sx, xb = xa + sx;
+        if (std::floor(xb / step) != std::floor(xa / step))
+            for (int j = 0; j < H; ++j) fb.at(i, j) = st.grid;
+    }
+    for (int j = 0; j < H; ++j) {
+        double ya = ytop - j * sy, yb = ya - sy;
+        if (std::floor(ya / step) != std::floor(yb / step))
+            for (int i = 0; i < W; ++i) fb.at(i, j) = st.grid;
+    }
+    float mid = std::min(z, b.max.z) - h * 0.5f;
+    std::vector<Segment> cur = sliceZ(mesh, mid);
+    std::vector<unsigned char> mc, mb;
+    fillContours(cur, W, H, x0, ytop, sx, sy, mc);
+    bool haveBelow = st.showBelow && mid - h > b.min.z;
+    if (haveBelow) fillContours(sliceZ(mesh, mid - h), W, H, x0, ytop, sx, sy, mb);
+    size_t inside = 0, over = 0;
+    for (int j = 0; j < H; ++j)
+        for (int i = 0; i < W; ++i) {
+            size_t k = static_cast<size_t>(j) * W + i;
+            bool c = mc[k] != 0, u = haveBelow && mb[k] != 0;
+            if (c) {
+                ++inside;
+                bool hang = haveBelow && !u;
+                if (hang) ++over;
+                fb.at(i, j) = hang ? st.overhang : st.fill;
+            } else if (u) {
+                fb.at(i, j) = mix(fb.at(i, j), st.below, 0.7f);
+            }
+        }
+    out.area = static_cast<float>(inside * sx * sy);
+    out.overhangArea = static_cast<float>(over * sx * sy);
+    // Outlines on top.
+    for (size_t s = 0; s < cur.size(); ++s) {
+        double ax = (cur[s].a.x - x0) / sx, ay = (ytop - cur[s].a.y) / sy;
+        double bx = (cur[s].b.x - x0) / sx, by = (ytop - cur[s].b.y) / sy;
+        int n = static_cast<int>(std::ceil(std::max(std::fabs(bx - ax), std::fabs(by - ay)))) + 1;
+        n = std::min(n, 4 * (W + H));
+        for (int k = 0; k <= n; ++k) {
+            double t = static_cast<double>(k) / n;
+            int px = static_cast<int>(std::floor(ax + (bx - ax) * t)), py = static_cast<int>(std::floor(ay + (by - ay) * t));
+            if (px >= 0 && py >= 0 && px < W && py < H) fb.at(px, py) = st.outline;
+        }
+    }
+    return out;
+}
+
 }  // namespace stlx

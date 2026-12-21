@@ -445,3 +445,335 @@ bool MeshView::handle(const gfx::ui::Event& e) {
 }
 
 }  // namespace stlx
+
+// ============================================================ LayerGauge ==
+
+namespace stlx {
+
+namespace {
+
+const char* const kEighths[9] = {"", "\u258F", "\u258E", "\u258D", "\u258C", "\u258B", "\u258A", "\u2589", "\u2588"};
+
+std::string zLabel(float z, float range) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, range >= 100 ? "%.0f" : (range >= 10 ? "%.1f" : "%.2f"), z);
+    return buf;
+}
+
+int textWidth(const std::string& s) { return gfx::ui::columns(s); }
+
+// 1, 2 or 5 times a power of ten, at least `raw`.
+double niceStep(double raw) {
+    if (!(raw > 0)) return 1;
+    double p = std::pow(10.0, std::floor(std::log10(raw)));
+    double m = raw / p;
+    return (m <= 1 ? 1 : (m <= 2 ? 2 : (m <= 5 ? 5 : 10))) * p;
+}
+
+}  // namespace
+
+LayerGauge::LayerGauge()
+    : color(gfx::rgb(0xFF, 0x8A, 0x1E)), count_(1), value_(1), bottom_(0), height_z_(0.2f), top_(0.2f), height_(0),
+      hoverLayer_(0), hoverAt_(-1), dragging_(false) {}
+
+void LayerGauge::setRange(int count, float bottom, float layerHeight, float top) {
+    count_ = std::max(1, count);
+    bottom_ = bottom;
+    height_z_ = layerHeight > 0 ? layerHeight : 0.2f;
+    top_ = std::max(top, bottom);
+    value_ = std::max(1, std::min(count_, value_));
+}
+
+void LayerGauge::setValue(int layer) { value_ = std::max(1, std::min(count_, layer)); }
+
+float LayerGauge::zOf(int layer) const {
+    if (layer >= count_) return top_;
+    return std::min(top_, bottom_ + std::max(1, layer) * height_z_);
+}
+
+int LayerGauge::trackTop() const { return compact() ? 0 : 2; }
+int LayerGauge::trackRows() const { return std::max(1, compact() ? height_ : height_ - 4); }
+
+int LayerGauge::layerAtRow(int y) const {
+    int t = trackRows(), r = y - trackTop();
+    if (r < 0 || r >= t) return 0;
+    if (r == 0) return count_;  // the end rows reach the ends
+    if (r == t - 1) return 1;
+    // Row 0 = the top; the row covers the layers whose middle falls in it.
+    double f = (t - r) / static_cast<double>(t);  // the row's top edge, 0..1 of the height
+    int layer = static_cast<int>(std::ceil(f * count_ - 1e-9));
+    // Pick the middle layer of the row when it covers several.
+    double f0 = (t - r - 1) / static_cast<double>(t);
+    int below = static_cast<int>(std::ceil(f0 * count_ - 1e-9)) + 1;
+    layer = (std::max(1, below) + layer + 1) / 2;
+    return std::max(1, std::min(count_, layer));
+}
+
+int LayerGauge::rowOfLayer(int layer) const {
+    int t = trackRows();
+    double f = (std::max(1, std::min(count_, layer)) - 0.5) / count_;
+    int r = t - 1 - static_cast<int>(std::floor(f * t));
+    return trackTop() + std::max(0, std::min(t - 1, r));
+}
+
+gfx::ui::Extent LayerGauge::preferredSize(int, int) const { return gfx::ui::extent(16, 0); }
+
+void LayerGauge::change(int layer) {
+    layer = std::max(1, std::min(count_, layer));
+    if (layer == value_) return;
+    value_ = layer;
+    if (onChange) onChange(layer);
+}
+
+void LayerGauge::draw(gfx::ui::Painter& p, const gfx::Theme& th, bool focused) {
+    height_ = p.height();
+    const int W = p.width();
+    if (W <= 0 || height_ <= 0) return;
+    const gfx::Rgb bg = th.panel, text = th.text, dim = th.dim;
+    const gfx::Rgb printed = color, printedDim = gfx::lerp(bg, color, 0.42);
+    const gfx::Rgb track = gfx::lerp(bg, dim, 0.35), thumbBg = gfx::lerp(bg, color, 0.28);
+    p.fill(bg);
+    // A thin rule on the left edge, separating the gauge from the view.
+    for (int y = 0; y < height_; ++y) p.put(0, y, 0x2502, focused ? th.focus : th.border, bg);
+    const int x0 = 1, w = W - 1;
+    double now = app() ? app()->now() : 0;
+    bool hover = hoverLayer_ > 0 && now - hoverAt_ < 1.5 && !dragging_;
+    const float range = top_ - bottom_;
+    if (!compact()) {
+        // Header: the up arrow and the layer shown.
+        p.text(gfx::rect(x0, 0, w, 1), value_ < count_ ? "\u25B2" : "\u25B3", value_ < count_ ? text : dim, gfx::Align::Center);
+        std::string cur = std::to_string(static_cast<long long>(value_)) + "/" + std::to_string(static_cast<long long>(count_));
+        p.text(gfx::rect(x0, 1, w, 1), cur, color, gfx::Align::Center, gfx::ui::Bold);
+        std::string zt = "z " + zLabel(zOf(value_), std::max(range, 1.0f) < 10 ? 1.0f : range);
+        p.text(gfx::rect(x0, height_ - 2, w, 1), zt, text, gfx::Align::Center);
+        p.text(gfx::rect(x0, height_ - 1, w, 1), value_ > 1 ? "\u25BC" : "\u25BD", value_ > 1 ? text : dim, gfx::Align::Center);
+    }
+    const int t = trackRows(), top = trackTop();
+    // Columns: z labels | track (2) | profile.
+    const int labelW = std::max(0, std::min(5, w - 6));
+    const int trackX = x0 + labelW + (labelW ? 1 : 0), profX = trackX + 3, profW = std::max(0, x0 + w - profX);
+    // The profile, one value per row (the largest of the layers in it).
+    std::vector<float> rowVal(static_cast<size_t>(t), 0.0f);
+    float peak = 0;
+    if (!profile.empty() && profW > 0) {
+        for (size_t i = 0; i < profile.size() && i < static_cast<size_t>(count_); ++i) {
+            int r = rowOfLayer(static_cast<int>(i) + 1) - top;
+            rowVal[static_cast<size_t>(r)] = std::max(rowVal[static_cast<size_t>(r)], profile[i]);
+            peak = std::max(peak, profile[i]);
+        }
+    }
+    const int curRow = rowOfLayer(value_);
+    const int hovRow = hover ? rowOfLayer(hoverLayer_) : -1;
+    // Tick labels: round heights about every 4 rows, never next to the
+    // current or hovered row or to another label.
+    std::vector<std::string> ticks(static_cast<size_t>(t));
+    if (range > 0) {
+        double step = niceStep(range / std::max(1.0, t / 4.0));
+        std::vector<bool> used(static_cast<size_t>(t), false);
+        for (double z = std::ceil(bottom_ / step - 1e-6) * step; z <= top_ + step * 1e-6; z += step) {
+            double f = (z - bottom_) / range;
+            int r = t - 1 - static_cast<int>(std::floor(f * t));
+            r = std::max(0, std::min(t - 1, r));
+            int y = top + r;
+            if (std::abs(y - curRow) <= 1 || (hovRow >= 0 && std::abs(y - hovRow) <= 1)) continue;
+            if ((r > 0 && used[static_cast<size_t>(r - 1)]) || used[static_cast<size_t>(r)] ||
+                (r + 1 < t && used[static_cast<size_t>(r + 1)]))
+                continue;
+            char buf[32];
+            std::snprintf(buf, sizeof buf, step >= 1 ? "%.0f" : (step >= 0.1 ? "%.1f" : "%.2f"), std::fabs(z) < step * 1e-6 ? 0.0 : z);
+            ticks[static_cast<size_t>(r)] = buf;
+            used[static_cast<size_t>(r)] = true;
+        }
+    }
+    for (int r = 0; r < t; ++r) {
+        int y = top + r;
+        int layer = layerAtRow(y);
+        bool isCur = y == curRow, isPrinted = layer <= value_, isHov = y == hovRow;
+        gfx::Rgb rowBg = isCur ? thumbBg : (isHov ? gfx::lerp(bg, dim, 0.18) : bg);
+        if (rowBg.r != bg.r || rowBg.g != bg.g || rowBg.b != bg.b) p.fill(gfx::rect(x0, y, w, 1), rowBg);
+        // Labels.
+        if (labelW) {
+            std::string lab;
+            gfx::Rgb lc = dim;
+            std::uint8_t attrs = gfx::ui::Plain;
+            if (isCur) {
+                lab = std::to_string(static_cast<long long>(value_));
+                lc = color;
+                attrs = gfx::ui::Bold;
+            } else if (isHov) {
+                lab = std::to_string(static_cast<long long>(hoverLayer_));
+                lc = text;
+            } else {
+                lab = ticks[static_cast<size_t>(r)];
+                if (!lab.empty()) {  // a tick mark joins the label to the track
+                    p.put(trackX - 1, y, 0x2500, gfx::lerp(bg, dim, 0.6), rowBg);
+                }
+            }
+            if (textWidth(lab) > labelW) lab = lab.substr(lab.size() - labelW);
+            if (!lab.empty()) p.text(x0 + labelW - textWidth(lab), y, lab, lc, rowBg, attrs);
+        }
+        // The track: printed rows filled, the rest a thin line; the current
+        // row shows how far into the row the layer is (eighth blocks).
+        if (isCur) {
+            p.put(trackX, y, 0x2588, gfx::rgb(255, 255, 255), rowBg);
+            p.put(trackX + 1, y, 0x2588, gfx::rgb(255, 255, 255), rowBg);
+            if (profX - 1 >= trackX + 2) p.put(trackX + 2, y, 0x25B6, gfx::rgb(255, 255, 255), rowBg);
+        } else if (isPrinted) {
+            p.put(trackX, y, 0x2588, printed, rowBg);
+            p.put(trackX + 1, y, 0x2588, printed, rowBg);
+        } else {
+            p.put(trackX, y, 0x2590, track, rowBg);
+            p.put(trackX + 1, y, 0x258C, track, rowBg);
+        }
+        // The profile bar.
+        if (peak > 0 && profW > 0) {
+            int units = static_cast<int>(std::floor(rowVal[static_cast<size_t>(r)] / peak * profW * 8 + 0.5));
+            if (rowVal[static_cast<size_t>(r)] > 0 && units == 0) units = 1;
+            gfx::Rgb pc = isCur ? color : (isPrinted ? printedDim : gfx::lerp(bg, dim, 0.55));
+            for (int c = 0; c < profW && units > 0; ++c, units -= 8) {
+                const char* g = kEighths[std::min(8, units)];
+                p.text(profX + c, y, g, pc, rowBg);
+            }
+        }
+    }
+}
+
+bool LayerGauge::handle(const gfx::ui::Event& e) {
+    using namespace gfx::terminal;
+    height_ = bounds.height > 0 ? bounds.height : height_;
+    if (e.type == EventType::Key) {
+        if (e.key == KeyUp) change(value_ + 1);
+        else if (e.key == KeyDown) change(value_ - 1);
+        else if (e.key == KeyPageUp) change(value_ + 10);
+        else if (e.key == KeyPageDown) change(value_ - 10);
+        else if (e.key == KeyHome) change(1);
+        else if (e.key == KeyEnd) change(count_);
+        else return false;
+        return true;
+    }
+    if (e.type != EventType::Mouse) return false;
+    if (e.button == MouseButton::WheelUp) {
+        change(value_ + (e.shift ? 10 : 1));
+        return true;
+    }
+    if (e.button == MouseButton::WheelDown) {
+        change(value_ - (e.shift ? 10 : 1));
+        return true;
+    }
+    if (e.action == MouseAction::Move) {
+        hoverLayer_ = layerAtRow(e.y);
+        hoverAt_ = app() ? app()->now() : 0;
+        return true;
+    }
+    if (e.action == MouseAction::Release) {
+        dragging_ = false;
+        return true;
+    }
+    if (e.button != MouseButton::Left && e.action != MouseAction::Drag) return false;
+    if (e.action == MouseAction::Press && !compact()) {
+        if (e.y <= 0) {  // the arrows
+            change(value_ + 1);
+            return true;
+        }
+        if (e.y >= height_ - 1) {
+            change(value_ - 1);
+            return true;
+        }
+    }
+    // Press or drag: the layer under the pointer (above / below the track: the ends).
+    int t = trackRows(), r = e.y - trackTop();
+    int layer = r < 0 ? count_ : (r >= t ? 1 : layerAtRow(e.y));
+    dragging_ = true;
+    hoverLayer_ = 0;
+    change(layer);
+    return true;
+}
+
+}  // namespace stlx
+
+// ============================================================== LayerMap ==
+
+namespace stlx {
+
+LayerMap::LayerMap()
+    : pixelMode(gfx::ui::PixelMode::Quadrants), supersample(2), mesh_(0), z_(0), h_(0.2f), rev_(0), renderedMesh_(0),
+      renderedZ_(-1e30f), renderedH_(0), renderedW_(0), renderedH2_(0), renderedMode_(-1) {}
+
+void LayerMap::show(const Mesh* mesh, float z, float layerHeight) {
+    mesh_ = mesh;
+    z_ = z;
+    h_ = layerHeight > 0 ? layerHeight : 0.2f;
+}
+
+gfx::ui::Extent LayerMap::sizeFor(int rows, int maxColumns) const {
+    rows = std::max(4, rows);
+    double aspect = 1;  // footprint width / depth
+    if (mesh_ && !mesh_->empty()) {
+        Box3 b = mesh_->bounds();
+        aspect = std::max(1e-3f, b.max.x - b.min.x) / std::max(1e-3f, b.max.y - b.min.y);
+        aspect = std::max(0.25, std::min(4.0, aspect));
+    }
+    int inner = rows - 3;  // frame top, caption, frame bottom
+    int cols = static_cast<int>(std::ceil(inner * 2.0 * aspect)) + 2;
+    cols = std::max(20, cols);
+    if (maxColumns > 0 && cols > maxColumns) {
+        cols = maxColumns;
+        inner = std::max(2, static_cast<int>(std::ceil((cols - 2) / (2.0 * aspect))));
+        rows = std::min(rows, inner + 3);
+    }
+    return gfx::ui::extent(cols, rows);
+}
+
+void LayerMap::draw(gfx::ui::Painter& p, const gfx::Theme& th, bool focused) {
+    const int W = p.width(), H = p.height();
+    if (W < 4 || H < 4) return;
+    p.panel(p.bounds(), focused ? th.focus : th.border, th.panel, gfx::ui::Border::Rounded, title);
+    gfx::Rect in = gfx::rect(1, 1, W - 2, H - 3);
+    if (!mesh_ || mesh_->empty() || in.width <= 0 || in.height <= 0) return;
+    int across = 1, down = 1;
+    float pa = 1;
+    cellPixels(pixelMode, across, down, pa);
+    int ss = std::max(1, std::min(4, supersample));
+    int pw = in.width * across, ph = in.height * down;
+    if (renderedMesh_ != mesh_ || rev_ != mesh_->revision() || renderedZ_ != z_ || renderedH_ != h_ || renderedW_ != pw ||
+        renderedH2_ != ph || renderedMode_ != static_cast<int>(pixelMode)) {
+        Framebuffer fb(pw * ss, ph * ss);
+        LayerStyle st = style;
+        st.pixelAspect = pa;
+        st.background = fromRgb(th.panel);
+        picture_ = renderLayer(*mesh_, z_, h_, fb, st);
+        image_ = toImage(ss > 1 ? fb.downsampled(ss) : fb);
+        renderedMesh_ = mesh_;
+        rev_ = mesh_->revision();
+        renderedZ_ = z_;
+        renderedH_ = h_;
+        renderedW_ = pw;
+        renderedH2_ = ph;
+        renderedMode_ = static_cast<int>(pixelMode);
+    }
+    p.image(in, image_, pixelMode);
+    std::string cap = caption;
+    if (cap.empty()) {
+        char buf[96];
+        if (picture_.area <= 0) std::snprintf(buf, sizeof buf, "empty layer");
+        else if (picture_.overhangArea > picture_.area * 0.005f)
+            std::snprintf(buf, sizeof buf, "area %.1f  overhang %.1f", picture_.area, picture_.overhangArea);
+        else std::snprintf(buf, sizeof buf, "area %.1f  grid %g", picture_.area, picture_.gridStep);
+        cap = buf;
+    }
+    gfx::Rgb cc = picture_.overhangArea > picture_.area * 0.005f ? toRgb(style.overhang) : th.dim;
+    p.text(gfx::rect(1, H - 2, W - 2, 1), cap, cc, gfx::Align::Center);
+}
+
+bool LayerMap::handle(const gfx::ui::Event& e) {
+    using namespace gfx::terminal;
+    if (e.type != EventType::Mouse) return false;
+    if (e.button == MouseButton::WheelUp || e.button == MouseButton::WheelDown) {
+        int d = (e.button == MouseButton::WheelUp ? 1 : -1) * (e.shift ? 10 : 1);
+        if (onStep) onStep(d);
+        return true;
+    }
+    return e.action == MouseAction::Press || e.action == MouseAction::Release || e.action == MouseAction::Drag;
+}
+
+}  // namespace stlx

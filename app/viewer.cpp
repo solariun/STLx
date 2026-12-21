@@ -64,7 +64,7 @@ stlx::Mat4 upRotation(int up) {
 Settings::Settings()
     : mode(0), color(0), material(0), colormap(0), lights(0), pixels(1), clipAxis(2), up(0), theme(-1), lightIntensity(1),
       exposure(1), crease(40), feature(30), overhang(45), clipPos(0.5), aoStrength(0.6), fov(35), rotateSpeed(25), wireOpacity(0.55), layerHeight(0.2), layerPos(100), layer(0),
-      supersample(2), layers(false), objects(false), ao(true), outline(true), edges(false), wire(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
+      supersample(2), layers(false), objects(false), layerMap(true), ao(true), outline(true), edges(false), wire(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
       cull(false), clip(false), clipFlip(false), ortho(false), autoRotate(false), stats(false), showBrowser(true),
       showPanel(true) {}
 
@@ -134,6 +134,12 @@ Viewer::Viewer(const Settings& settings)
             highlight_ = hit.triangle;
         }
     };
+    gauge_.visible = false;
+    gauge_.tooltip = "drag or wheel: layer, Shift+wheel: ten";
+    gauge_.onChange = [this](int layer) { setLayer(layer); };
+    map_.visible = false;
+    map_.tooltip = "wheel: layer, Shift+wheel: ten";
+    map_.onStep = [this](int d) { stepLayer(d); };
     view_.onPickNothing = [this]() {
         pickText_.clear();
         highlight_ = -1;
@@ -276,6 +282,10 @@ void Viewer::buildActions() {
     a.add("slice.down", "Previous layer", [this]() { stepLayer(-1); }).key(k::KeyPageDown).key('{').keyText("PgDn, {").group("Slice");
     a.add("slice.up10", "10 layers up", [this]() { stepLayer(10); }).key(')').group("Slice");
     a.add("slice.down10", "10 layers down", [this]() { stepLayer(-10); }).key('(').group("Slice");
+    a.add("slice.map", "Layer map (the layer from above)", [this]() { s_.layerMap = !s_.layerMap; })
+        .key('V')
+        .checked([this]() { return s_.layerMap; })
+        .group("Slice");
     a.add("slice.first", "First layer", [this]() { setLayer(1); }).key(k::KeyHome).group("Slice");
     a.add("slice.last", "Last layer", [this]() { setLayer(0); }).key(k::KeyEnd).group("Slice");
 
@@ -353,7 +363,7 @@ void Viewer::buildActions() {
                           "render.brighter", "render.darker", "-", "render.ao", "render.outline", "render.edges", "render.wire",
                           "render.grid", "render.shadow", "render.bounds", "render.axes", "render.gizmo", "render.cull",
                           "render.objects"});
-    menu_.menu("Slice", {"slice.toggle", "-", "slice.up", "slice.down", "slice.up10", "slice.down10", "slice.first",
+    menu_.menu("Slice", {"slice.toggle", "slice.map", "-", "slice.up", "slice.down", "slice.up10", "slice.down10", "slice.first",
                          "slice.last"});
     menu_.menu("Color", {"color.material", "color.file-colors", "color.normals", "color.height", "color.depth", "color.slope",
                          "color.shells", "color.overhang", "-", "material.next", "material.prev", "colormap.next",
@@ -414,6 +424,7 @@ void Viewer::buildSettingsForm() {
     form_.check("Cull backs", &s_.cull);
     form_.section("Slicer", false);
     form_.check("Layer view", &s_.layers);
+    form_.check("Layer map", &s_.layerMap);
     form_.slider("Layer %", 0.0, 100.0, &s_.layerPos, 0.5);
     form_.slider("Layer height", 0.04, 1.0, &s_.layerHeight, 0.02);
     form_.section("Cut", false);
@@ -447,8 +458,9 @@ void Viewer::buildLayout() {
     side.showIf([this]() { return s_.showPanel; });
     app_.setLayout(column()
                        .add(menu_, fit())
-                       .add(split(leftSplit_, browserPane, split(rightSplit_, view_, side)), flex())
+                       .add(split(leftSplit_, browserPane, split(rightSplit_, row().add(view_, flex()).add(gauge_, fixed(16)), side)), flex())
                        .add(status_, fixed(1)));
+    app_.add(map_);  // over the view (placed by sync)
 }
 
 // ------------------------------------------------------------------- jobs --
@@ -906,6 +918,8 @@ void Viewer::sync() {
     o.showWireframe = s_.wire;
     o.showObjects = s_.objects;
     o.layerPreview = false;
+    gauge_.visible = false;
+    map_.visible = false;
     if (s_.layers && mesh_ && !mesh_->empty()) {
         float h = static_cast<float>(s_.layerHeight > 0 ? s_.layerHeight : 0.2);
         stlx::Box3 b = mesh_->bounds();
@@ -916,6 +930,30 @@ void Viewer::sync() {
         }
         int idx = static_cast<int>(std::ceil(std::max(0.0, std::min(100.0, s_.layerPos)) / 100.0 * n - 1e-6));
         layer_ = stlx::layerAt(b, h, std::max(1, idx));
+        gauge_.visible = true;
+        gauge_.color = stlx::toRgb(o.layerColor);
+        gauge_.setRange(layer_.count, b.min.z, h, b.max.z);
+        gauge_.setValue(layer_.index);
+        if (profileMesh_ != mesh_.get() || profileRev_ != mesh_->revision() || profileH_ != h) {
+            gauge_.profile = stlx::layerAreas(*mesh_, h);
+            profileMesh_ = mesh_.get();
+            profileRev_ = mesh_->revision();
+            profileH_ = h;
+        }
+        // The layer from above, in a box at the top right of the view.
+        // The view's bounds are from the last layout: take off the gauge's
+        // width if it was not shown yet (it is from this frame on).
+        gfx::Rect vb = view_.bounds;
+        if (gauge_.bounds.width <= 0) vb.width = std::max(0, vb.width - 16);
+        map_.show(mesh_.get(), layer_.top, h);
+        map_.pixelMode = view_.pixelMode;
+        map_.style.fill = o.layerColor;
+        map_.title = " layer " + std::to_string(static_cast<long long>(layer_.index)) + " · z " + fmt("%.2f ", layer_.top);
+        if (s_.layerMap && vb.width >= 48 && vb.height >= 14) {
+            gfx::ui::Extent e = map_.sizeFor(std::max(8, std::min(22, vb.height * 2 / 5)), vb.width / 2);
+            map_.bounds = gfx::rect(vb.x + vb.width - e.width - 1, vb.y + 1, e.width, e.height);
+            map_.visible = true;
+        }
         o.layerPreview = true;
         o.layerHeight = h;
         o.layerZ = layer_.top;

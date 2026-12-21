@@ -705,6 +705,46 @@ static void testGroupsAndLayers() {
     NEAR(li.top, 10, 1e-5);
     li = layerAt(bb, 0, 3);  // a bad height falls back to 0.2
     CHECK(li.count == 50);
+    // Cross-section areas per layer.
+    {
+        Mesh bx = makeBox(Vec3(10, 20, 5));
+        bx.placeOnBed();
+        std::vector<float> la = layerAreas(bx, 1);
+        CHECK(la.size() == 5);
+        NEAR(la[0], 200, 0.01);
+        NEAR(la[4], 200, 0.01);
+        Mesh cy = makeCylinder(5, 10, 128);
+        cy.placeOnBed();
+        la = layerAreas(cy, 0.5f);
+        CHECK(la.size() == 20);
+        NEAR(la[7], 3.14159 * 25, 0.2);
+        CHECK(layerAreas(Mesh(), 0.2f).size() == 1);
+    }
+    // One layer from above: area, overhang (a slab wider than the post under it), empty.
+    {
+        Mesh post = makeBox(Vec3(10, 10, 10));
+        post.translate(Vec3(0, 0, 5));
+        Mesh slab = makeBox(Vec3(30, 10, 2));
+        slab.translate(Vec3(0, 0, 11));
+        post.append(slab);
+        Framebuffer lf(300, 200);
+        LayerPicture lp = renderLayer(post, 5, 0.2f, lf);
+        NEAR(lp.area, 100, 6);
+        NEAR(lp.overhangArea, 0, 0.5);
+        lp = renderLayer(post, 10.2f, 0.2f, lf);  // the slab's first layer, over the post
+        NEAR(lp.area, 300, 15);
+        NEAR(lp.overhangArea, 200, 12);
+        lp = renderLayer(post, 11.6f, 0.2f, lf);  // higher up the slab: on itself
+        NEAR(lp.overhangArea, 0, 0.5);
+        lp = renderLayer(post, 0.2f, 0.2f, lf);  // the first layer is on the bed
+        NEAR(lp.overhangArea, 0, 0.5);
+        CHECK(lp.gridStep > 0);
+        LayerStyle ls;
+        Framebuffer ef(40, 30);
+        Mesh none;
+        lp = renderLayer(none, 1, 0.2f, ef, ls);
+        CHECK(lp.area == 0 && ef.at(5, 5) == ls.background);
+    }
     // Rendering: lower layers show less model; the last layer, all of it;
     // object boxes add lines; same picture on 1 and 7 threads.
     Framebuffer f0(240, 160), f1(240, 160), f2(240, 160);

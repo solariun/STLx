@@ -46,6 +46,7 @@ struct Settings {
     int layer;  // slicer preview: the layer shown, 1 = the first (clamped to the count; 0 = the last)
     int supersample;
     bool layers, objects;  // slicer preview; object / group boxes
+    bool layerMap;         // while slicing: the layer from above in a box at the top of the view
     bool ao, outline, edges, wire, grid, shadow, bounds, axes, gizmo, cull, clip, clipFlip, ortho, autoRotate, stats;
     bool showBrowser, showPanel;
 };
@@ -83,6 +84,8 @@ public:
     int orientationIndex() const { return orientIndex_; }
     // The slicer preview's current layer (valid while settings().layers).
     const stlx::LayerInfo& layer() const { return layer_; }
+    stlx::LayerGauge& gauge() { return gauge_; }
+    stlx::LayerMap& layerMap() { return map_; }
     // Writes the model as shown into the file it came from (its format
     // kept); "file.saveorient" asks first, then calls this.
     bool writeOpenFile(std::string& error);
@@ -124,6 +127,11 @@ private:
     gfx::ui::Panel browserPanel_, infoPanel_, settingsPanel_;
     gfx::ui::Label browserHeader_;
     stlx::MeshView view_;
+    stlx::LayerGauge gauge_;  // beside the view while the slicer preview is on
+    stlx::LayerMap map_;      // the layer from above, over the top of the view
+    const stlx::Mesh* profileMesh_ = nullptr;  // what gauge_.profile was measured on
+    std::uint64_t profileRev_ = 0;
+    double profileH_ = 0;
     gfx::ui::KeyValue info_;
     gfx::ui::Form form_;
     gfx::ui::StatusBar status_;

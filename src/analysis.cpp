@@ -435,4 +435,50 @@ LayerInfo layerAt(const Box3& b, float h, int index) {
     return li;
 }
 
+std::vector<float> layerAreas(const Mesh& mesh, float h) {
+    if (!(h > 0)) h = 0.2f;
+    Box3 b = mesh.bounds();
+    LayerInfo all = layerAt(b, h, 0);
+    std::vector<double> area(static_cast<size_t>(all.count), 0.0);
+    if (mesh.empty()) return std::vector<float>(area.size(), 0.0f);
+    const double base = b.min.z;
+    for (size_t i = 0; i < mesh.triangleCount(); ++i) {
+        const Vec3 &p0 = mesh.corner(i, 0), &p1 = mesh.corner(i, 1), &p2 = mesh.corner(i, 2);
+        float lo = std::min(p0.z, std::min(p1.z, p2.z)), hi = std::max(p0.z, std::max(p1.z, p2.z));
+        if (!(hi > lo)) continue;  // flat: no segment
+        // Layers whose middle plane lies in [lo, hi).
+        long first = static_cast<long>(std::ceil((lo - base) / h - 0.5));
+        long last = static_cast<long>(std::ceil((hi - base) / h - 0.5)) - 1;
+        if (first < 0) first = 0;
+        if (last >= all.count) last = all.count - 1;
+        if (first > last) continue;
+        Vec3 n = cross(p1 - p0, p2 - p0);
+        // The contour runs counter-clockwise (seen from above) round the
+        // outside: along up x n.
+        double tx = -n.y, ty = n.x;
+        const Vec3* v[3] = {&p0, &p1, &p2};
+        for (long k = first; k <= last; ++k) {
+            double z = base + (k + 0.5) * h;
+            double px[2], py[2];
+            int m = 0;
+            for (int e = 0; e < 3 && m < 2; ++e) {
+                const Vec3& a = *v[e];
+                const Vec3& c = *v[(e + 1) % 3];
+                if ((a.z <= z) == (c.z <= z)) continue;  // half-open: each crossing once
+                double t = (z - a.z) / (static_cast<double>(c.z) - a.z);
+                px[m] = a.x + (c.x - a.x) * t;
+                py[m] = a.y + (c.y - a.y) * t;
+                ++m;
+            }
+            if (m < 2) continue;
+            double dx = px[1] - px[0], dy = py[1] - py[0];
+            double cr = px[0] * py[1] - px[1] * py[0];
+            area[static_cast<size_t>(k)] += (dx * tx + dy * ty >= 0 ? cr : -cr) * 0.5;
+        }
+    }
+    std::vector<float> out(area.size());
+    for (size_t k = 0; k < area.size(); ++k) out[k] = static_cast<float>(std::max(0.0, area[k]));
+    return out;
+}
+
 }  // namespace stlx

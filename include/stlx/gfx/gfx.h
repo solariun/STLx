@@ -12,6 +12,10 @@
 //    printMesh()    a mesh drawn as terminal text, for printing (no UI)
 //    MeshView       a Graphicx widget: an interactive 3D view of a mesh
 //                   that any Graphicx program can put in its layout
+//    LayerGauge     a vertical gauge for picking a print layer with the
+//                   mouse, with the material profile beside it
+//    LayerMap       a framed picture of one layer seen from above, as the
+//                   printer lays it down (renderLayer)
 //
 //  MeshView renders only when something changed (camera, options, size,
 //  mesh), supersamples when idle and drops to one sample (and a simplified
@@ -149,6 +153,100 @@ private:
     int renderedScale_;  // supersampling of the image now shown
     bool renderedProxy_;
     Measure measure_;
+};
+
+// ------------------------------------------------------------ LayerGauge --
+// A tall gauge for the layers of a print, top = the last layer:
+//
+//     ▲          click: one layer up
+//   140/250      the layer shown, of all
+//   50.0 │░    ▏ z labels, the track, the material profile (the
+//        │░  ▍   cross-section area of each layer, layerAreas)
+//   28.0 ██▶▆▆▆▆ the current layer: a highlighted row
+//        ██ ▊    printed layers filled in `color`
+//    0.0 ██▌
+//   z 28.00      the top of the layer shown
+//     ▼          click: one layer down
+//
+// Mouse: press or drag anywhere on the track / profile to pick the layer
+// under the pointer, the wheel steps one layer (Shift: ten), the arrows
+// step one; hovering shows the layer under the pointer.  Keys when it has
+// the focus (it does not take it on a click): Up / Down, PgUp / PgDn
+// (ten), Home / End.  onChange gets every new layer (1-based).
+class LayerGauge : public gfx::ui::Widget {
+public:
+    LayerGauge();
+
+    // Layers 1..count, layer i covering [bottom + (i-1)·height, bottom + i·height]
+    // (the last ending at `top`).
+    void setRange(int count, float bottom, float layerHeight, float top);
+    // The layer shown (clamped to 1..count); no onChange.
+    void setValue(int layer);
+    int value() const { return value_; }
+    int count() const { return count_; }
+    float zOf(int layer) const;  // the top of a layer
+
+    std::vector<float> profile;    // per layer (any scale; empty = none), e.g. layerAreas()
+    gfx::Rgb color;                // printed layers (default orange)
+    std::function<void(int)> onChange;
+
+    // The layer under local row y (0 when none), and the row of a layer.
+    int layerAtRow(int y) const;
+    int rowOfLayer(int layer) const;
+
+    // ---- Widget
+    bool focusable() const { return enabled; }
+    bool focusOnClick() const { return false; }
+    gfx::ui::Extent preferredSize(int availableWidth, int availableHeight) const;
+    void draw(gfx::ui::Painter& p, const gfx::Theme& theme, bool focused);
+    bool handle(const gfx::ui::Event& e);
+
+private:
+    void change(int layer);
+    int trackTop() const;
+    int trackRows() const;
+    bool compact() const { return height_ < 7; }
+    int count_, value_;
+    float bottom_, height_z_, top_;
+    int height_;  // rows at the last draw / event
+    int hoverLayer_;
+    double hoverAt_;
+    bool dragging_;
+};
+
+// -------------------------------------------------------------- LayerMap --
+// One layer from above in a rounded frame titled with the layer, its
+// height and area; overhangs (nothing under them) in red.  Rendered only
+// when the mesh, layer or size changes, supersampled.  The wheel over it
+// asks for the next / previous layer (onStep: +1 / -1, Shift: +-10).
+class LayerMap : public gfx::ui::Widget {
+public:
+    LayerMap();
+    // The layer [z - layerHeight, z] of `mesh` (not owned; 0 = none).
+    void show(const Mesh* mesh, float z, float layerHeight);
+    std::string title;           // the frame's title (set by the program)
+    std::string caption;         // a line under the picture (default: area, overhang)
+    LayerStyle style;
+    gfx::ui::PixelMode pixelMode;  // default Quadrants
+    int supersample;               // default 2
+    std::function<void(int)> onStep;
+    const LayerPicture& picture() const { return picture_; }
+    // Cells (frame included) for a picture of the mesh's footprint about
+    // `rows` tall, at most maxColumns wide.
+    gfx::ui::Extent sizeFor(int rows, int maxColumns) const;
+
+    void draw(gfx::ui::Painter& p, const gfx::Theme& theme, bool focused);
+    bool handle(const gfx::ui::Event& e);
+
+private:
+    const Mesh* mesh_;
+    float z_, h_;
+    std::uint64_t rev_;
+    const Mesh* renderedMesh_;
+    float renderedZ_, renderedH_;
+    int renderedW_, renderedH2_, renderedMode_;
+    gfx::Image image_;
+    LayerPicture picture_;
 };
 
 }  // namespace stlx
