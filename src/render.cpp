@@ -179,7 +179,7 @@ RenderOptions::RenderOptions()
       wireOpacity(0.55f), showGrid(true), showShadow(true),
       showBounds(false), showAxes(false), clip(false), clipAxis(0), clipPosition(0.5f), clipFlip(false),
       overhangAngle(45), layerPreview(false), layerHeight(0.2f), layerZ(0), layerColor(hexColor(0xFF8A1E)),
-      showObjects(false), groupColor(hexColor(0xF4F4F4)), maxObjectBoxes(256), background(hexColor(0x2A2F3A)), background2(hexColor(0x0E1014)), edgeColor(hexColor(0x101014)),
+      showObjects(false), colorObjects(true), groupColor(hexColor(0xF4F4F4)), maxObjectBoxes(256), background(hexColor(0x2A2F3A)), background2(hexColor(0x0E1014)), edgeColor(hexColor(0x101014)),
       gridColor(hexColor(0x6A7080)), highlightColor(hexColor(0xFFD000)), highlight(-1), threads(0) {
     findMaterial("clay", material);
 }
@@ -625,7 +625,14 @@ const std::vector<std::uint32_t>& Renderer::shells(const Mesh& mesh, size_t* cou
     Impl& I = *impl_;
     I.sync(mesh);
     if (!I.haveShells) {
-        I.shellCount = labelShells(mesh, I.edgeList(mesh), I.shellOf);
+        if (mesh.hasObjects()) {  // worked out on load, and kept by the proxy
+            I.shellOf = mesh.objectOf;
+            std::uint32_t mx = 0;
+            for (size_t i = 0; i < I.shellOf.size(); ++i) mx = std::max(mx, I.shellOf[i]);
+            I.shellCount = I.shellOf.empty() ? 0 : mx + 1;
+        } else {
+            I.shellCount = labelObjects(mesh, I.edgeList(mesh), I.shellOf);
+        }
         I.haveShells = true;
     }
     if (count) *count = I.shellCount;
@@ -703,7 +710,8 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
         I.cornerCrease = o.creaseAngle;
     }
     const std::vector<std::uint32_t>* shellOf = 0;
-    if (o.colorMode == ColorMode::Shells) shellOf = &shells(mesh);
+    const bool objectPaint = o.showObjects && o.colorObjects && o.colorMode == ColorMode::Material;
+    if (o.colorMode == ColorMode::Shells || objectPaint) shellOf = &shells(mesh);
 
     // 2. raster into the G-buffer
     if (faces && mesh.triangleCount()) {
@@ -842,7 +850,9 @@ void Renderer::render(const Mesh& mesh, const Camera& camIn, const RenderOptions
                     }
                     Vec3 albedo = baseL;
                     switch (o.colorMode) {
-                        case ColorMode::Material: break;
+                        case ColorMode::Material:
+                            if (shellOf && id < shellOf->size()) albedo = toLinear(shellColor((*shellOf)[id]));  // object colours
+                            break;
                         case ColorMode::FileColors:
                             if (m.hasColors()) albedo = toLinear(m.colors[id]);
                             break;

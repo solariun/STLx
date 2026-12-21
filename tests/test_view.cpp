@@ -335,6 +335,7 @@ static void testViewer(const std::string& dir) {
         v.tick();
         screen.frame();
         CHECK(screen.contains("Groups") && screen.contains("2: drive"));
+        CHECK(v.mesh()->hasObjects() && v.stats().objects == 6);  // worked out on load
         CHECK(!v.view().options.layerPreview);
         screen.type("L");
         v.tick();

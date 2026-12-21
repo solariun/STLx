@@ -24,7 +24,7 @@ checks, repairs and renders meshes into a plain RGB framebuffer. **libstlx-gfx**
 | ![normals in braille](docs/img/ring-normals.png) Normals colour mode, braille pixels | ![x-ray](docs/img/wraith-xray.png) X-ray mode |
 | ![hidden line](docs/img/king-hidden.png) Hidden-line mode in braille | ![gear with edges](docs/img/gear-overhang.png) Built-in gear, steel material, feature edges |
 | ![best print orientation](docs/img/orient.png) Best print orientation (`P`): overhangs and the support footprint in red | ![wireframe overlay](docs/img/torus-wire.png) Wireframe overlay (`w`) on the shaded view |
-| ![slicer preview](docs/img/layers.png) Slicer preview (`L`): layer 140 of 250, the layer gauge on the right, the layer from above at the top | ![objects and groups](docs/img/objects.png) Object boxes (`X`): one colour per object, dashed white per group |
+| ![slicer preview](docs/img/layers.png) Slicer preview (`L`): layer 140 of 250, the layer gauge on the right, the layer from above at the top | ![objects and groups](docs/img/objects.png) Objects (`X`): one colour and box per object, dashed white box per group |
 | ![menus](docs/img/menu.png) The Colour menu | |
 | ![help](docs/img/help.png) Help, listing every key | |
 
@@ -83,7 +83,7 @@ the sliders in the settings.
 |---|---|
 | **File** | Ctrl+O open · F2 browser · n / N next / previous file · F5 reload · s PNG of the view (1920 × 1080) · S PNG of the screen · Ctrl+S save STL · W save position to file · q quit |
 | **View** | 1–8 front, back, left, right, top, bottom, iso, iso back · f fit · r reset · v orthographic · a turntable · + / − zoom · arrows orbit · Shift+arrows pan · [ ] roll · F3 side panel · F11 model only · \` statistics |
-| **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · w wireframe overlay · X object and group boxes · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
+| **Render** | m / M render mode · x pixel mode · Q quality · l lights · * / brightness · o ambient occlusion · u outlines · e edges · w wireframe overlay · X objects (colours and boxes) · g grid · h shadow · b bounding box · A axes · G gizmo · B back-face culling |
 | **Colour** | c / C colour mode · k / K material · j colormap · t theme |
 | **Tools** | d measure between two clicks · D clear · \\ cut plane · \| cut axis · < > move the cut · F flip it · y up axis · p place on bed · R repair · O overhang colour · P best print orientation (again: next choice) |
 | **Slice** | L slicer preview · PgUp / } next layer · PgDn / { previous · ) / ( ten layers · Home first · End last · V layer map · on the gauge: click / drag, wheel (Shift: ten), ▲ ▼ |
@@ -116,9 +116,14 @@ map, or Settings › Slicer) hides or shows it.
 
 ### Objects and groups
 
-Press `X` (Render › Object and group boxes, or the **Objects** button) to draw a box around every **object** (each
-separate part of the mesh), each in its own colour. Every **group** also gets a dashed white box, slightly larger,
-around all of its objects. A group is one `solid … endsolid` block of a multi-solid ASCII STL file. The information
+Press `X` (Render › Objects, or the **Objects** button) to paint every **object** in its own colour and draw a box
+around it in the same colour. This helps plan multi-colour or multi-filament prints: each object is a part you could
+give another filament. stlview works out the objects when it loads a file. An object is a part joined by shared
+edges, so parts that only touch at a corner or meet at a non-manifold edge stay separate, and a group boundary always
+splits them. Objects are numbered by size, largest first. The information panel shows how many there are and how many
+are tiny (under 0.5 % of the surface: slivers and chips a modeller left behind). Settings › Scene › Object colours
+keeps the boxes without the paint. Every **group** also gets a dashed white box, slightly larger, around all of its
+objects. A group is one `solid … endsolid` block of a multi-solid ASCII STL file. The information
 panel lists the object count and the group names, and a click reports the group of the triangle you clicked.
 Multi-solid ASCII files keep their groups when saved as ASCII (binary STL cannot hold groups). Try it with
 `stlview --generate assembly --objects`: six objects in two groups.
@@ -211,7 +216,7 @@ int main() {
 | `stlx/math.h` | vectors, 4 × 4 matrices, boxes, rays, colours |
 | `stlx/mesh.h` | `Mesh`: an indexed triangle mesh, welded on load, with groups (the solids of a file); transform, centre, place on bed, weld, clean up |
 | `stlx/stl_io.h` | `loadStl`, `loadStlFromMemory`, `saveStl`, `encodeStl`: binary and ASCII, VisCAM / Materialise colours, safe on damaged files |
-| `stlx/analysis.h` | `analyze`, edges, shells (objects), overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ`, `layerAt`, `layerAreas` |
+| `stlx/analysis.h` | `analyze`, edges, shells (objects), overhangs, `orientConsistently`, `repair`, `simplify`, `sliceZ`, `layerAt`, `layerAreas`, `labelObjects` |
 | `stlx/orient.h` | `findPrintOrientations`, `orientForPrint`: the best ways to lay a model on a printer's bed |
 | `stlx/primitives.h` | box, sphere, cylinder, cone, torus, gear |
 | `stlx/camera.h` | orbit camera: views, framing, perspective / orthographic, picking rays |

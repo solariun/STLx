@@ -45,7 +45,7 @@ Mesh::Mesh() : weld_(0), revision_(1), group_(0) {}
 Mesh::~Mesh() { delete weld_; }
 Mesh::Mesh(const Mesh& o)
     : name(o.name), vertices(o.vertices), triangles(o.triangles), normals(o.normals), fileNormals(o.fileNormals),
-      colors(o.colors), groupOf(o.groupOf), groupNames(o.groupNames), weld_(0), revision_(o.revision_), group_(o.group_) {}
+      colors(o.colors), groupOf(o.groupOf), groupNames(o.groupNames), objectOf(o.objectOf), weld_(0), revision_(o.revision_), group_(o.group_) {}
 Mesh& Mesh::operator=(const Mesh& o) {
     if (this != &o) {
         name = o.name;
@@ -56,6 +56,7 @@ Mesh& Mesh::operator=(const Mesh& o) {
         colors = o.colors;
         groupOf = o.groupOf;
         groupNames = o.groupNames;
+        objectOf = o.objectOf;
         group_ = o.group_;
         delete weld_;
         weld_ = 0;
@@ -78,6 +79,7 @@ void Mesh::clear() {
     colors.clear();
     groupOf.clear();
     groupNames.clear();
+    objectOf.clear();
     group_ = 0;
     delete weld_;
     weld_ = 0;
@@ -301,6 +303,7 @@ size_t Mesh::removeDegenerate(float minArea) {
     size_t out = 0;
     bool fn = fileNormals.size() == triangles.size(), co = colors.size() == triangles.size();
     bool gr = !groupOf.empty() && groupOf.size() == triangles.size();
+    bool ob = hasObjects();
     for (size_t i = 0; i < triangles.size(); ++i) {
         const Tri& t = triangles[i];
         bool bad = t.a == t.b || t.b == t.c || t.a == t.c;
@@ -313,6 +316,7 @@ size_t Mesh::removeDegenerate(float minArea) {
         if (fn) fileNormals[out] = fileNormals[i];
         if (co) colors[out] = colors[i];
         if (gr) groupOf[out] = groupOf[i];
+        if (ob) objectOf[out] = objectOf[i];
         ++out;
     }
     size_t removed = triangles.size() - out;
@@ -320,6 +324,7 @@ size_t Mesh::removeDegenerate(float minArea) {
     if (fn) fileNormals.resize(out);
     if (co) colors.resize(out);
     if (gr) groupOf.resize(out);
+    if (ob) objectOf.resize(out);
     computeNormals();
     return removed;
 }
@@ -347,6 +352,7 @@ size_t Mesh::removeUnusedVertices() {
 
 void Mesh::append(const Mesh& o, bool asGroup) {
     std::uint32_t base = static_cast<std::uint32_t>(vertices.size());
+    objectOf.clear();  // the parts may join: not known any more
     // Groups: kept from both, the other mesh as a new group when asked.
     bool groups = asGroup || hasGroups() || o.hasGroups();
     std::uint32_t groupBase = 0;

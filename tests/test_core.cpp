@@ -705,6 +705,85 @@ static void testGroupsAndLayers() {
     NEAR(li.top, 10, 1e-5);
     li = layerAt(bb, 0, 3);  // a bad height falls back to 0.2
     CHECK(li.count == 50);
+    // Objects: parts apart even when they touch at a corner, split by groups, largest first.
+    {
+        Mesh two = makeBox(Vec3(1, 1, 1));
+        two.translate(Vec3(0.5f, 0.5f, 0.5f));
+        Mesh b2 = makeBox(Vec3(2, 2, 2));
+        b2.translate(Vec3(2, 2, 2));  // its corner (1, 1, 1) is the first box's
+        two.append(b2);
+        two.weld(1e-5f);
+        MeshStats ts = analyze(two);
+        CHECK(ts.shells == 1);   // joined at the shared vertex
+        CHECK(ts.objects == 2);  // but two objects
+        EdgeList el;
+        el.build(two);
+        std::vector<std::uint32_t> ob;
+        CHECK(labelObjects(two, el, ob) == 2 && ob.size() == two.triangleCount());
+        CHECK(ob[0] != ob.back());
+        // A group boundary always splits, even across shared edges.
+        Mesh one = makeBox(Vec3(1, 1, 1));
+        one.groupNames.push_back("left");
+        one.groupNames.push_back("right");
+        one.groupOf.assign(one.triangleCount(), 0);
+        for (size_t i = 0; i < 4; ++i) one.groupOf[i] = 1;
+        EdgeList e1;
+        e1.build(one);
+        size_t nObj = labelObjects(one, e1, ob);
+        CHECK(nObj >= 2);
+        bool sameGroup = true;  // no object spans two groups
+        std::vector<int> groupOfObject(nObj, -1);
+        for (size_t i = 0; i < ob.size(); ++i) {
+            int& g = groupOfObject[ob[i]];
+            if (g >= 0 && g != static_cast<int>(one.groupOf[i])) sameGroup = false;
+            g = static_cast<int>(one.groupOf[i]);
+        }
+        CHECK(sameGroup);
+        std::vector<size_t> cnt(nObj, 0);  // largest first
+        for (size_t i = 0; i < ob.size(); ++i) ++cnt[ob[i]];
+        for (size_t k = 1; k < nObj; ++k) CHECK(cnt[k - 1] >= cnt[k]);
+        // analyze keeps them with the mesh; copies, cleanup and the proxy keep them, append drops them.
+        Mesh asm2;
+        makePrimitive("assembly", asm2);
+        MeshStats as2 = analyze(asm2, AnalyzeOptions(), &asm2.objectOf);
+        CHECK(as2.objects == 6 && as2.smallObjects == 0 && asm2.hasObjects());
+        Mesh cp = asm2;
+        CHECK(cp.objectOf == asm2.objectOf);
+        cp.addTriangle(Vec3(9, 9, 9), Vec3(9, 9, 9), Vec3(9, 9, 9));
+        CHECK(!cp.hasObjects());  // one more triangle: not known
+        Mesh px = simplify(asm2, asm2.triangleCount() / 3);
+        CHECK(px.hasObjects() && px.hasGroups() && px.triangleCount() < asm2.triangleCount());
+        std::uint32_t mx = 0;
+        for (size_t i = 0; i < px.objectOf.size(); ++i) mx = std::max(mx, px.objectOf[i]);
+        CHECK(mx <= 5);
+        Mesh ap = asm2;
+        ap.append(makeBox(Vec3(1, 1, 1)));
+        CHECK(!ap.hasObjects());
+        // Tiny objects are counted apart.
+        Mesh chip = makeSphere(10, 64, 32);
+        chip.append(makeBox(Vec3(0.1f, 0.1f, 0.1f)));
+        MeshStats cs = analyze(chip);
+        CHECK(cs.objects == 2 && cs.smallObjects == 1);
+        // Object colours: painted per object with showObjects (Material mode), and from mesh.objectOf.
+        Framebuffer o0(200, 140), o1(200, 140), o2(200, 140);
+        Camera oc;
+        oc.setView(View::Iso);
+        oc.frame(asm2.bounds(), o0.aspect());
+        RenderOptions oo;
+        oo.showGrid = oo.showShadow = false;
+        oo.showObjects = true;
+        oo.colorObjects = false;
+        Renderer orr;
+        orr.render(asm2, oc, oo, o0);
+        oo.colorObjects = true;
+        orr.render(asm2, oc, oo, o1);
+        CHECK(o0.colors() != o1.colors());
+        Mesh relabel = asm2;
+        for (size_t i = 0; i < relabel.objectOf.size(); ++i) relabel.objectOf[i] = (relabel.objectOf[i] + 1) % 6;
+        Renderer orr2;
+        orr2.render(relabel, oc, oo, o2);
+        CHECK(o2.colors() != o1.colors());  // the stored objects are used
+    }
     // Cross-section areas per layer.
     {
         Mesh bx = makeBox(Vec3(10, 20, 5));

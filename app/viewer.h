@@ -46,6 +46,7 @@ struct Settings {
     int layer;  // slicer preview: the layer shown, 1 = the first (clamped to the count; 0 = the last)
     int supersample;
     bool layers, objects;  // slicer preview; object / group boxes
+    bool objectColors;     // with objects: each object in its own colour
     bool layerMap;         // while slicing: the layer from above in a box at the top of the view
     bool ao, outline, edges, wire, grid, shadow, bounds, axes, gizmo, cull, clip, clipFlip, ortho, autoRotate, stats;
     bool showBrowser, showPanel;

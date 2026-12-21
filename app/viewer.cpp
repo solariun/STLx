@@ -64,7 +64,7 @@ stlx::Mat4 upRotation(int up) {
 Settings::Settings()
     : mode(0), color(0), material(0), colormap(0), lights(0), pixels(1), clipAxis(2), up(0), theme(-1), lightIntensity(1),
       exposure(1), crease(40), feature(30), overhang(45), clipPos(0.5), aoStrength(0.6), fov(35), rotateSpeed(25), wireOpacity(0.55), layerHeight(0.2), layerPos(100), layer(0),
-      supersample(2), layers(false), objects(false), layerMap(true), ao(true), outline(true), edges(false), wire(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
+      supersample(2), layers(false), objects(false), objectColors(true), layerMap(true), ao(true), outline(true), edges(false), wire(false), grid(true), shadow(true), bounds(false), axes(false), gizmo(true),
       cull(false), clip(false), clipFlip(false), ortho(false), autoRotate(false), stats(false), showBrowser(true),
       showPanel(true) {}
 
@@ -269,7 +269,7 @@ void Viewer::buildActions() {
     a.add("render.axes", "World axes", [this]() { s_.axes = !s_.axes; }).key('A').checked([this]() { return s_.axes; }).group("Render");
     a.add("render.gizmo", "Axis gizmo", [this]() { s_.gizmo = !s_.gizmo; }).key('G').checked([this]() { return s_.gizmo; }).group("Render");
     a.add("render.cull", "Cull back faces", [this]() { s_.cull = !s_.cull; }).key('B').checked([this]() { return s_.cull; }).group("Render");
-    a.add("render.objects", "Object and group boxes", [this]() { s_.objects = !s_.objects; })
+    a.add("render.objects", "Objects (colours and boxes)", [this]() { s_.objects = !s_.objects; })
         .key('X')
         .checked([this]() { return s_.objects; })
         .group("Render");
@@ -416,7 +416,8 @@ void Viewer::buildSettingsForm() {
     form_.check("Shadow", &s_.shadow);
     form_.check("Bounding box", &s_.bounds);
     form_.check("World axes", &s_.axes);
-    form_.check("Object boxes", &s_.objects);
+    form_.check("Objects", &s_.objects);
+    form_.check("Object colours", &s_.objectColors);
     form_.check("Wireframe", &s_.wire);
     form_.slider("Wire opacity", 0.05, 1.0, &s_.wireOpacity, 0.05);
     form_.check("Edges", &s_.edges);
@@ -593,7 +594,7 @@ void Viewer::open(const std::string& pathIn) {
         if (up) j.mesh->transform(upRotation(up));
         stlx::AnalyzeOptions ao;
         ao.overhangDegrees = overhang;
-        j.stats = stlx::analyze(*j.mesh, ao);
+        j.stats = stlx::analyze(*j.mesh, ao, &j.mesh->objectOf);
     });
 }
 
@@ -604,7 +605,7 @@ void Viewer::show(const stlx::Mesh& m, const std::string& label) {
     if (mesh_->name.empty()) mesh_->name = label;
     stlx::AnalyzeOptions ao;
     ao.overhangDegrees = static_cast<float>(s_.overhang);
-    stats_ = stlx::analyze(*mesh_, ao);
+    stats_ = stlx::analyze(*mesh_, ao, &mesh_->objectOf);
     path_.clear();
     fileInfo_ = stlx::StlInfo();
     label_ = label;
@@ -641,7 +642,7 @@ void Viewer::applyUpAxis(int newUp) {
         j.mesh.reset(new stlx::Mesh(copy));
         stlx::AnalyzeOptions ao;
         ao.overhangDegrees = overhang;
-        j.stats = stlx::analyze(*j.mesh, ao);
+        j.stats = stlx::analyze(*j.mesh, ao, &j.mesh->objectOf);
         j.reframe = true;
     });
     job_->up = newUp;
@@ -658,7 +659,7 @@ void Viewer::repairMesh() {
         j.mesh.reset(new stlx::Mesh(copy));
         stlx::AnalyzeOptions ao;
         ao.overhangDegrees = overhang;
-        j.stats = stlx::analyze(*j.mesh, ao);
+        j.stats = stlx::analyze(*j.mesh, ao, &j.mesh->objectOf);
         j.label = "repair: " + r.summary();
         j.reframe = false;
     });
@@ -673,7 +674,7 @@ void Viewer::placeOnBed() {
         j.mesh.reset(new stlx::Mesh(copy));
         stlx::AnalyzeOptions ao;
         ao.overhangDegrees = overhang;
-        j.stats = stlx::analyze(*j.mesh, ao);
+        j.stats = stlx::analyze(*j.mesh, ao, &j.mesh->objectOf);
         j.reframe = true;
     });
 }
@@ -743,7 +744,7 @@ void Viewer::bestOrientation() {
         j.mesh.reset(new stlx::Mesh(copy));
         stlx::AnalyzeOptions ao;
         ao.overhangDegrees = overhang;
-        j.stats = stlx::analyze(*j.mesh, ao);
+        j.stats = stlx::analyze(*j.mesh, ao, &j.mesh->objectOf);
         j.orient = true;
         j.orientIndex = 0;
         j.reframe = true;
@@ -761,7 +762,7 @@ void Viewer::applyOrientation(int index) {
         j.mesh.reset(new stlx::Mesh(copy));
         stlx::AnalyzeOptions ao;
         ao.overhangDegrees = overhang;
-        j.stats = stlx::analyze(*j.mesh, ao);
+        j.stats = stlx::analyze(*j.mesh, ao, &j.mesh->objectOf);
         j.orient = true;
         j.orients = list;
         j.orientIndex = index;
@@ -779,7 +780,7 @@ void Viewer::undoOrientation() {
         j.mesh.reset(new stlx::Mesh(copy));
         stlx::AnalyzeOptions ao;
         ao.overhangDegrees = overhang;
-        j.stats = stlx::analyze(*j.mesh, ao);
+        j.stats = stlx::analyze(*j.mesh, ao, &j.mesh->objectOf);
         j.reframe = true;
     });
 }
@@ -917,6 +918,7 @@ void Viewer::sync() {
     o.showEdges = s_.edges;
     o.showWireframe = s_.wire;
     o.showObjects = s_.objects;
+    o.colorObjects = s_.objectColors;
     o.layerPreview = false;
     gauge_.visible = false;
     map_.visible = false;
@@ -998,7 +1000,7 @@ void Viewer::updateInfo() {
     info_.add("Size", fmtVec(s.size));
     info_.add("Volume", fmt("%.2f", std::fabs(s.volume)));
     info_.add("Area", fmt("%.2f", s.surfaceArea));
-    info_.add("Objects", count(s.shells));
+    info_.add("Objects", count(s.objects) + (s.smallObjects ? " (" + count(s.smallObjects) + " tiny)" : std::string()));
     if (mesh_->hasGroups()) {
         std::string names;
         for (size_t g = 0; g < mesh_->groupNames.size(); ++g)

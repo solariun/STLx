@@ -151,12 +151,13 @@ struct RenderOptions {
     float layerHeight;      // default 0.2
     float layerZ;           // world z of the current layer's top
     Color layerColor;
-    // A box around every object (connected part, labelShells) in its own
+    // A box around every object (labelObjects: the separate parts) in its own
     // colour (the Shells palette), and a larger dashed box around every
     // group (the solids of a multi-solid file, Mesh::groupNames) in
     // groupColor; objects inside a group keep their own boxes.  At most
     // maxObjectBoxes objects (the largest).
     bool showObjects;
+    bool colorObjects;      // with showObjects and the Material colour mode: each object painted in its colour (default true)
     Color groupColor;
     int maxObjectBoxes;     // default 256
 
@@ -237,6 +238,8 @@ public:
     // What is under pixel (px, py) of the last framebuffer.
     bool pick(const Mesh& mesh, const Framebuffer& fb, int px, int py, PickResult& out) const;
     // The shell index of every triangle (cached; the Shells colour mode).
+    // Per triangle, its object (labelObjects: the Shells colours, the object
+    // boxes), cached per mesh revision.
     const std::vector<std::uint32_t>& shells(const Mesh& mesh, size_t* count = 0);
     // Drops cached data (smooth normals, edges, shells).
     void invalidate();

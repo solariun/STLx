@@ -59,7 +59,7 @@ void usage() {
         "  --theme NAME         Graphicx theme (amber blue cyan green lime mono rose violet ...)\n"
         "  --ortho              orthographic projection\n"
         "  --wire               wireframe over any --mode (the mesh edges)\n"
-        "  --objects            a box round every object (own colour) and every group (dashed)\n"
+        "  --objects            every object in its own colour, boxed, and every group (dashed box)\n"
         "  --layers             slicer preview at the last layer; --layer N at layer N (1 = first)\n"
         "  --layer-height H     layer height for the preview (default 0.2)\n"
         "  --edges --bounds --axes --no-grid --no-shadow --no-ao --no-outline\n"
@@ -256,6 +256,7 @@ int main(int argc, char** argv) {
             std::printf("volume         %.4f\narea           %.4f\n", s.volume, s.surfaceArea);
             std::printf("centre of mass %.4f, %.4f, %.4f\n", s.centerOfMass.x, s.centerOfMass.y, s.centerOfMass.z);
             std::printf("shells         %zu\n", s.shells);
+            std::printf("objects        %zu (%zu tiny)\n", s.objects, s.smallObjects);
             std::printf("verdict        %s\n", s.verdict().c_str());
             std::printf("open edges     %zu\nnon-manifold   %zu\ninconsistent   %zu\n", s.boundaryEdges, s.nonManifoldEdges,
                         s.inconsistentEdges);
@@ -289,6 +290,7 @@ int main(int argc, char** argv) {
         ro.showWireframe = st.wire;
         ro.wireOpacity = static_cast<float>(st.wireOpacity);
         ro.showObjects = st.objects;
+        ro.colorObjects = st.objectColors;
         if (st.layers && !mesh.empty()) {
             stlx::LayerInfo li = stlx::layerAt(mesh.bounds(), static_cast<float>(st.layerHeight), st.layer);
             ro.layerPreview = true;

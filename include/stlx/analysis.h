@@ -68,7 +68,9 @@ struct MeshStats {
     size_t inconsistentEdges; // neighbours with opposite winding
     size_t degenerate;        // zero-area triangles
     size_t flippedNormals;    // stored normal points against the winding (> 90°)
-    size_t shells;            // connected parts
+    size_t shells;            // connected parts (joined also at a shared vertex)
+    size_t objects;           // separate objects (labelObjects)
+    size_t smallObjects;      // of them, those with under 0.5 % of the surface area (slivers, chips)
     Box3 bounds;
     Vec3 size;
     double surfaceArea;
@@ -93,7 +95,10 @@ struct AnalyzeOptions {
 };
 
 // Everything in one pass (plus an EdgeList).
-MeshStats analyze(const Mesh& mesh, const AnalyzeOptions& options = AnalyzeOptions());
+// objectOf, when given, receives labelObjects (e.g. &mesh.objectOf, to
+// keep the objects with the mesh).
+MeshStats analyze(const Mesh& mesh, const AnalyzeOptions& options = AnalyzeOptions(),
+                  std::vector<std::uint32_t>* objectOf = 0);
 // Triangle i is an overhang: it faces down more steeply than `degrees`
 // from vertical (45 = the usual printing rule) and is not on the bed
 // (its centre above bedZ + tolerance).
@@ -101,6 +106,13 @@ bool isOverhang(const Mesh& mesh, size_t i, float degrees, float bedZ, float tol
 
 // Per triangle, the shell (connected part) it belongs to; returns the count.
 size_t labelShells(const Mesh& mesh, const EdgeList& edges, std::vector<std::uint32_t>& shellOf);
+// Per triangle, the object it belongs to; returns the count.  Objects are
+// the parts a multi-material print could give different filaments: the
+// triangles joined across shared (manifold) edges, never across a group
+// (Mesh::groupOf) and never through a mere shared vertex or a non-manifold
+// edge, so parts that only touch are still apart.  Numbered by size:
+// object 0 has the most triangles.
+size_t labelObjects(const Mesh& mesh, const EdgeList& edges, std::vector<std::uint32_t>& objectOf);
 
 // ---- repairs
 struct RepairReport {

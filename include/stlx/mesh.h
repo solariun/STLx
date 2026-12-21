@@ -52,6 +52,13 @@ public:
     // labelShells in analysis.h.)
     std::vector<std::uint32_t> groupOf;
     std::vector<std::string> groupNames;
+    // Objects (labelObjects in analysis.h: the separate parts, e.g. for
+    // different filaments), when someone worked them out: stlview does on
+    // every load and edit (analyze(mesh, options, &mesh.objectOf)).  Kept by
+    // copies, removeDegenerate and simplify; dropped by append.  Valid only
+    // while objectOf.size() == triangleCount(); otherwise not known.
+    std::vector<std::uint32_t> objectOf;
+    bool hasObjects() const { return !objectOf.empty() && objectOf.size() == triangles.size(); }
 
     size_t vertexCount() const { return vertices.size(); }
     size_t triangleCount() const { return triangles.size(); }

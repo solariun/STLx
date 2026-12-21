@@ -109,7 +109,7 @@ bool sameOptions(const RenderOptions& a, const RenderOptions& b) {
            a.showBounds == b.showBounds && a.showAxes == b.showAxes && a.clip == b.clip && a.clipAxis == b.clipAxis &&
            a.clipPosition == b.clipPosition && a.clipFlip == b.clipFlip && a.overhangAngle == b.overhangAngle &&
            a.layerPreview == b.layerPreview && a.layerHeight == b.layerHeight && a.layerZ == b.layerZ &&
-           sameColor(a.layerColor, b.layerColor) && a.showObjects == b.showObjects &&
+           sameColor(a.layerColor, b.layerColor) && a.showObjects == b.showObjects && a.colorObjects == b.colorObjects &&
            sameColor(a.groupColor, b.groupColor) && a.maxObjectBoxes == b.maxObjectBoxes &&
            sameColor(a.background, b.background) && sameColor(a.background2, b.background2) &&
            sameColor(a.edgeColor, b.edgeColor) && sameColor(a.gridColor, b.gridColor) &&

@@ -77,7 +77,7 @@ std::vector<std::uint32_t> EdgeList::featureEdges(const Mesh& mesh, float deg) c
 
 MeshStats::MeshStats()
     : triangles(0), vertices(0), edges(0), boundaryEdges(0), nonManifoldEdges(0), inconsistentEdges(0), degenerate(0),
-      flippedNormals(0), shells(0), surfaceArea(0), volume(0), watertight(false), consistent(false), outward(false),
+      flippedNormals(0), shells(0), objects(0), smallObjects(0), surfaceArea(0), volume(0), watertight(false), consistent(false), outward(false),
       eulerCharacteristic(0), genus(-1), minEdge(0), maxEdge(0), meanEdge(0), overhangArea(0), overhangDegrees(45) {}
 
 std::string MeshStats::verdict() const {
@@ -147,7 +147,48 @@ size_t labelShells(const Mesh& mesh, const EdgeList& edges, std::vector<std::uin
     return count;
 }
 
-MeshStats analyze(const Mesh& mesh, const AnalyzeOptions& o) {
+size_t labelObjects(const Mesh& mesh, const EdgeList& edges, std::vector<std::uint32_t>& objectOf) {
+    const size_t n = mesh.triangleCount();
+    objectOf.assign(n, 0);
+    if (!n) return 0;
+    const std::vector<std::uint32_t>& nb = edges.neighbours();
+    const bool groups = mesh.hasGroups();
+    std::vector<std::uint32_t> parent(n);
+    for (size_t i = 0; i < n; ++i) parent[i] = static_cast<std::uint32_t>(i);
+    struct F {
+        static std::uint32_t find(std::vector<std::uint32_t>& p, std::uint32_t x) {
+            while (p[x] != x) {
+                p[x] = p[p[x]];
+                x = p[x];
+            }
+            return x;
+        }
+    };
+    if (nb.size() == n * 3) {
+        for (size_t i = 0; i < n; ++i)
+            for (int k = 0; k < 3; ++k) {
+                std::uint32_t j = nb[i * 3 + k];
+                if (j == kNone || j >= n) continue;
+                if (groups && mesh.groupOf[i] != mesh.groupOf[j]) continue;
+                std::uint32_t a = F::find(parent, static_cast<std::uint32_t>(i)), b = F::find(parent, j);
+                if (a != b) parent[std::max(a, b)] = std::min(a, b);
+            }
+    }
+    // Number the roots by size, largest first.
+    std::vector<std::uint32_t> size(n, 0);
+    for (size_t i = 0; i < n; ++i) ++size[F::find(parent, static_cast<std::uint32_t>(i))];
+    std::vector<std::uint32_t> roots;
+    for (size_t i = 0; i < n; ++i)
+        if (parent[i] == i) roots.push_back(static_cast<std::uint32_t>(i));
+    std::stable_sort(roots.begin(), roots.end(),
+                     [&size](std::uint32_t a, std::uint32_t b) { return size[a] > size[b]; });
+    std::vector<std::uint32_t> id(n, kNone);
+    for (size_t r = 0; r < roots.size(); ++r) id[roots[r]] = static_cast<std::uint32_t>(r);
+    for (size_t i = 0; i < n; ++i) objectOf[i] = id[F::find(parent, static_cast<std::uint32_t>(i))];
+    return roots.size();
+}
+
+MeshStats analyze(const Mesh& mesh, const AnalyzeOptions& o, std::vector<std::uint32_t>* objectOut) {
     MeshStats s;
     s.triangles = mesh.triangleCount();
     s.vertices = mesh.vertexCount();
@@ -205,6 +246,21 @@ MeshStats analyze(const Mesh& mesh, const AnalyzeOptions& o) {
     s.meanEdge = el.size() ? sum / el.size() : 0;
     std::vector<std::uint32_t> shellOf;
     s.shells = labelShells(mesh, el, shellOf);
+    s.objects = labelObjects(mesh, el, shellOf);
+    {
+        // Tiny: under 0.5 % of the surface (slivers and chips left by a modeller).
+        std::vector<double> area(s.objects, 0.0);
+        double total = 0;
+        for (size_t i = 0; i < shellOf.size(); ++i) {
+            const Tri& t = mesh.triangles[i];
+            double a = triangleArea(mesh.vertices[t.a], mesh.vertices[t.b], mesh.vertices[t.c]);
+            area[shellOf[i]] += a;
+            total += a;
+        }
+        for (size_t k = 0; k < area.size(); ++k)
+            if (s.objects > 1 && area[k] < total * 0.005) ++s.smallObjects;
+    }
+    if (objectOut) objectOut->swap(shellOf);
     s.eulerCharacteristic = static_cast<long>(s.vertices) - static_cast<long>(s.edges) + static_cast<long>(s.triangles);
     if (s.watertight && s.shells == 1) s.genus = (2 - s.eulerCharacteristic) / 2;
     return s;
@@ -384,7 +440,8 @@ Mesh simplify(const Mesh& mesh, size_t target) {
     out.name = mesh.name;
     out.vertices.resize(sum.size());
     for (size_t i = 0; i < sum.size(); ++i) out.vertices[i] = sum[i] / static_cast<float>(count[i]);
-    bool col = mesh.hasColors();
+    bool col = mesh.hasColors(), grp = mesh.hasGroups(), obj = mesh.hasObjects();
+    if (grp) out.groupNames = mesh.groupNames;
     out.triangles.reserve(target * 2);
     for (size_t i = 0; i < mesh.triangleCount(); ++i) {
         std::uint32_t a = remap[mesh.triangles[i].a], c1 = remap[mesh.triangles[i].b], c2 = remap[mesh.triangles[i].c];
@@ -392,6 +449,8 @@ Mesh simplify(const Mesh& mesh, size_t target) {
         Tri t = {a, c1, c2};
         out.triangles.push_back(t);
         if (col) out.colors.push_back(mesh.colors[i]);
+        if (grp) out.groupOf.push_back(mesh.groupOf[i]);
+        if (obj) out.objectOf.push_back(mesh.objectOf[i]);  // the proxy keeps the original's objects
     }
     out.computeNormals();
     return out;
